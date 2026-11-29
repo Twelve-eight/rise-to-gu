@@ -1,0 +1,39 @@
+{
+  "name": "rise-to-gu",
+  "version": "1.0.0",
+  "description": "Clean-room bidirectional Monster Hunter Rise (RE Engine) <-> MHGU (MT Framework) collision & combat format toolkit",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "./src/rise-to-gu.mjs",
+  "exports": {
+    ".": "./src/rise-to-gu.mjs",
+    "./ctc-sbc": "./src/ctc-sbc.mjs",
+    "./arc": "./src/arc.mjs",
+    "./player-combat": "./src/player-combat.mjs"
+  },
+  "bin": {
+    "rise-to-gu": "./src/rise-to-gu.mjs"
+  },
+  "scripts": {
+    "test": "node test/rise-to-gu.selftest.mjs",
+    "credits": "node src/rise-to-gu.mjs credits"
+  },
+  "keywords": [
+    "monster-hunter",
+    "mhgu",
+    "mhrise",
+    "mt-framework",
+    "re-engine",
+    "sbc",
+    "mcol",
+    "collision",
+    "clean-room"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Twelve-eight/rise-to-gu.git"
+  }
+}
