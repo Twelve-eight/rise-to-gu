@@ -1,35 +1,46 @@
 {
   "name": "rise-to-gu",
-  "version": "1.0.0",
-  "description": "Clean-room bidirectional Monster Hunter Rise (RE Engine) <-> MHGU (MT Framework) collision & combat format toolkit",
+  "version": "1.1.0",
+  "description": "Clean-room bidirectional Monster Hunter Generations Ultimate (MT Framework) <-> Monster Hunter Rise (RE Engine) format & asset conversion toolkit",
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=18.0.0"
   },
-  "main": "./src/rise-to-gu.mjs",
+  "main": "./mtf-gu/rise-to-gu.mjs",
   "exports": {
-    ".": "./src/rise-to-gu.mjs",
-    "./ctc-sbc": "./src/ctc-sbc.mjs",
-    "./arc": "./src/arc.mjs",
-    "./player-combat": "./src/player-combat.mjs"
+    ".": "./mtf-gu/rise-to-gu.mjs",
+    "./mtf-gu/ctc-sbc": "./mtf-gu/ctc-sbc.mjs",
+    "./mtf-gu/arc": "./mtf-gu/arc.mjs",
+    "./mtf-gu/lmt": "./mtf-gu/lmt.mjs",
+    "./mtf-gu/player-combat": "./mtf-gu/player-combat.mjs",
+    "./mtf-gu/gui-mss": "./mtf-gu/gui-mss.mjs",
+    "./re-rise/sbc2mcol": "./re-rise/stage/sbc2mcol.mjs",
+    "./re-rise/retarget": "./re-rise/port/retarget-x.mjs",
+    "./re-rise/gu2mesh": "./re-rise/gu2mesh.mjs"
   },
   "bin": {
-    "rise-to-gu": "./src/rise-to-gu.mjs"
+    "rise-to-gu": "./mtf-gu/rise-to-gu.mjs"
   },
   "scripts": {
-    "test": "node test/rise-to-gu.selftest.mjs",
-    "credits": "node src/rise-to-gu.mjs credits"
+    "test": "node test/run-all.mjs",
+    "test:rise-to-gu": "node mtf-gu/rise-to-gu.selftest.mjs",
+    "test:sbc2mcol": "node re-rise/stage/sbc2mcol.mjs --selftest",
+    "credits": "node mtf-gu/rise-to-gu.mjs credits"
   },
   "keywords": [
     "monster-hunter",
     "mhgu",
     "mhrise",
+    "mhrs",
     "mt-framework",
     "re-engine",
     "sbc",
     "mcol",
-    "collision",
+    "lmt",
+    "motlist",
+    "rsz",
+    "rcol",
     "clean-room"
   ],
   "repository": {

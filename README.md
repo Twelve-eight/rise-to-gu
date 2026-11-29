@@ -1,114 +1,87 @@
-# rise-to-gu
+# rise-to-gu — MHGU (MT Framework) ↔ MHRS (RE Engine) Bidirectional Format & Conversion Toolkit
 
-Clean-room bidirectional **Monster Hunter Rise (RE Engine)** ↔ **Monster Hunter Generations Ultimate (MT Framework)** collision & combat-data format toolkit, written in zero-dependency Node.js ESM under the **MIT License**.
+Clean-room, zero-dependency Node.js ESM toolkit for **bidirectional conversion** between **Monster Hunter Generations Ultimate (Switch v1.4.0, MT Framework)** and **Monster Hunter Rise: Sunbreak (PC, RE Engine)** — covering stage collision (`SBC\xff` ↔ `.mcol.13020`), monster meshes & textures (`.mod`/`.tex` → `.mesh`/`.tex.28`/`.mdf2`), skeletal animation retargeting (`LMT` → `.motlist.528` + `CLIP`), combat hitboxes & data tables (`BDD`/`HDE`/`HTS`/`dttune` ↔ `.rcol`/`.user.2`), behavior trees (`.motfsm2`), and container archiving (`ARC\0`, `CTC\0`, `rGUI`/`MSS\0`, `RSZ`).
 
-面向 **Monster Hunter Rise（RE Engine）↔ Monster Hunter Generations Ultimate（MT Framework）** 的洁净室双向碰撞网格与战斗数据格式转换工具集（零第三方依赖、零零售资产、Node.js ESM、MIT 协议）。
+面向 **《怪物猎人 GU》（MT Framework）↔《怪物猎人 崛起：曙光》（RE Engine）** 的完整洁净室双向格式解析与资产互转工具链（Node.js ESM、零第三方依赖、零零售资产、MIT 协议）。
 
 ---
 
 ## Acknowledgements & License Attribution / 鸣谢与许可声明
 
-This clean-room JavaScript/ESM toolkit is independently implemented under the **MIT License** with **zero Capcom retail assets**, **zero external dependencies**, and **zero copyleft/GPL source code**.
+This repository is an independent clean-room JavaScript/ESM implementation released under the **MIT License**, containing **zero Capcom retail assets**, **zero external npm dependencies**, and **zero copyleft/GPL source code**.
 
-The **Rise → MHGU** conversion design and format insights in this repository were directly informed by studying **Aboliax**'s public-domain (**The Unlicense**) open-source research and modding projects:
+We gratefully acknowledge the following open-source authors and communities whose public-domain / MIT research and format documentation informed parts of this bidirectional toolkit:
 
-- **Aboliax** — [`MHGU-Recomp-Training-Area`](https://github.com/Aboliax/MHGU-Recomp-Training-Area) *(License: The Unlicense)*
-  - From-scratch MHGU `SBC\xff` stage collision construction rules (convex/concave `edge_flags`, `grco` `allocHint` / work-buffer sizing)
-  - Climbable wall vertical projection (`ny = 0`) with top `200 GU` ledge step-up extrusion bands (`STEP_ATTR`) and walkable branch/rope normal elevation
-  - Rise `.mcol.13020` (`MCOL` + `BVHM`) geometry/attribute extraction and Rise `rcol` → MHGU `BDD` / `HDE` / `HTS` / `dttune` combat-data mapping conventions
-- **Aboliax** — Companion public-domain *(The Unlicense)* repositories that further informed cross-engine symmetry & offline verification methodology:
-  - [`MHGU-Recomp-World-Gunlance`](https://github.com/Aboliax/MHGU-Recomp-World-Gunlance)
-  - [`MHGU-Recomp-Part-Pictogram`](https://github.com/Aboliax/MHGU-Recomp-Part-Pictogram)
-  - [`MHGU-Recomp-Quality-of-Life`](https://github.com/Aboliax/MHGU-Recomp-Quality-of-Life)
-- **MHGURecomp Community** — For documenting MHGU 1.4.0 runtime structures, container layouts, and Forge plugin ABI.
+1. **Aboliax** *(License: **The Unlicense** — Public Domain)*
+   - [`Aboliax/MHGU-Recomp-Training-Area`](https://github.com/Aboliax/MHGU-Recomp-Training-Area) — Directly informed our **Rise → MHGU** conversion design in `mtf-gu/rise-to-gu.mjs` and `mtf-gu/ctc-sbc.mjs`, including from-scratch `SBC\xff` construction (`edge_flags`, `grco` `allocHint` / work-buffer sizing), climbable wall vertical projection (`ny = 0`) with top `200 GU` ledge step-up bands (`STEP_ATTR`), walkable branch/rope normal elevation, Rise `.mcol.13020` (`BVHM`) attribute extraction, and Rise `rcol` → MHGU `BDD` / `HDE` / `HTS` / `dttune` mapping conventions.
+   - Companion public-domain repositories by **Aboliax** that informed our cross-engine symmetry & offline verification notes ([docs/CROSS-ENGINE-SYMMETRY-MTF-RE.md](docs/CROSS-ENGINE-SYMMETRY-MTF-RE.md)):
+     - [`Aboliax/MHGU-Recomp-World-Gunlance`](https://github.com/Aboliax/MHGU-Recomp-World-Gunlance)
+     - [`Aboliax/MHGU-Recomp-Part-Pictogram`](https://github.com/Aboliax/MHGU-Recomp-Part-Pictogram)
+     - [`Aboliax/MHGU-Recomp-Quality-of-Life`](https://github.com/Aboliax/MHGU-Recomp-Quality-of-Life)
+2. **kagenocookie** — [`RE-Engine-Lib`](https://github.com/kagenocookie/RE-Engine-Lib) *(License: MIT)*
+   - `RcolFile.cs` was referenced as a cross-check while re-deriving and validating the MH Rise `.rcol` container reader/writer (`re-rise/vendor/rcol.mjs`, `re-rise/vendor/rcolgrow.mjs`).
+3. **MHGURecomp Community**
+   - For openly documenting MHGU 1.4.0 MT Framework container layouts, runtime structures, and Forge plugin ABI.
+4. **REFramework Community** (`praydog/REFramework`, *MIT*)
+   - For the RE Engine modding ecosystem and runtime diagnostics that enabled independent verification of Rise containers.
 
-Special thanks to **Aboliax** for releasing these format discoveries and engineering notes into the public domain for the Monster Hunter modding community.
+> **中文鸣谢**：本仓库全部代码均以 **MIT License** 洁净室独立编写，零 Capcom 零售资产、零第三方依赖、零 GPL 代码污染。特此向以下开源作者与社区致谢：
+> - **Aboliax**（公有领域 **The Unlicense**）：[`MHGU-Recomp-Training-Area`](https://github.com/Aboliax/MHGU-Recomp-Training-Area) 等四座仓库为本仓 **Rise → GU** 方向（`SBC\xff` 从零构造、凹凸边标志、`grco` 内存缓冲、攀爬墙投影与翻越带、`MCOL` 与 `BDD/HDE/HTS/dttune` 映射及双向对称方法论）提供了关键格式启发；
+> - **kagenocookie / RE-Engine-Lib（MIT）**：其 `RcolFile.cs` 为 `.rcol` 容器读写器提供了交叉核对参考；
+> - **MHGURecomp 社区** 与 **REFramework 社区**：对两代引擎结构与插件生态的长期开源贡献。
 
-> 本洁净室工具集以 **MIT License** 独立编写，不包含任何 Capcom 零售资产或第三方受限代码。其中 `Rise → MHGU` 的 `SBC\xff` 从零构造规则（凹凸边标志、`grco` 内存缓冲公式、攀爬墙竖直投影与顶部翻越台阶带、树枝法线抬升）以及 `MCOL v13020` 与 `BDD`/`HDE`/`HTS`/`dttune` 映射思路均受益于 **Aboliax** 以公有领域（**The Unlicense**）开源的 [`MHGU-Recomp-Training-Area`](https://github.com/Aboliax/MHGU-Recomp-Training-Area) 等系列仓库，以及 **MHGURecomp** 社区的公开技术文档，特此致谢。
-
-You can also print the built-in attribution notice at any time via:
+Print built-in credits at any time:
 
 ```bash
-node src/rise-to-gu.mjs credits
+node mtf-gu/rise-to-gu.mjs credits
 ```
 
 ---
 
-## Features / 核心功能
+## Architecture Overview / 双向互转架构总览
 
-1. **Rise `.mcol.13020` (`MCOL` + `BVHM`) Reader & Writer**
-   - `parseRiseMcol` / `buildSyntheticRiseMcol` — Reads and builds Rise BVHM collision containers (vertices, 64-byte triangle records, UTF-16LE attribute tables).
-2. **Bidirectional Stage Collision Mirror (`MCOL` ↔ `SBC\xff`)**
-   - `mcol2sbc` (`convertRiseMcolToSbc`) — Converts Rise `.mcol.13020` into MHGU ground (`-g00.sbc`) and wall (`-w00.sbc`) `SBC\xff` files with automatic scale (`×100`, meters → GU centimeters), climbable wall vertical projection, top `200 GU` step-up band extrusion, walkable branch normal lift, `grco` 2D spatial grid, and optional quad primitive merging (`--merge-quads`).
-   - `sbc2mcol-lite` (`extractSbcMesh`) — Extracts MHGU `SBC\xff` meshes into Rise-scale `.mcol.13020` containers, optionally preserving multi-group / state / attribute metadata tags (`--preserve-tags`).
-   - `roundtrip-bench` (`benchmarkGuRiseGuRoundtrip`) — Runs `GU (SBC) → Rise (MCOL) → GU (SBC)` roundtrip fidelity benchmarks on individual `.sbc` files or full `.arc` stage archives, reporting group/state conservation, face/link/quad counts, vertex error, normal alignment, and per-edge `edge_flags` parity.
-3. **MHGU `SBC\xff` Exact Format Findings Implemented**
-   - 4-state `edge_flags` (`0` = border/cross-attr, `1` = coplanar / merged-quad diagonal, `2` = convex or mild concave `<= 5.0 GU`, `4` = concave `> 5.0 GU`).
-   - 10-byte `Primitive` quad-merging table matching `subBoxes` bounds.
-   - Multi-group `allocHint` work-buffer formula: `sum(8 * gridX * gridZ + idxStride * indexCount) + topBvhc.boxCount * topBvhc.boxStride`.
-4. **MHGU Combat & Hitbox Data Mirror (`BDD` / `HDE` / `HTS` / `dttune`)**
-   - `parseBodydata` / `writeBodydata` / `convertRiseHurtShapesToBodydata` (`0x1ac7b52d`, 0x2C B records)
-   - `parseAttackdata` / `writeAttackdata` (`0x70bb64ba`, 0x20 B records)
-   - `patchHtsGroup` (`HTS\0`, `0x5653c1b0`, 48 B records via `src/player-combat.mjs`)
-   - `encodeDttuneHitzoneRows` (`0x48e8ac29`, 10-byte hitzone rows)
+| Direction / Domain | Modules | Capabilities |
+|---|---|---|
+| **Rise → GU** (`mtf-gu/`) | `rise-to-gu.mjs`, `ctc-sbc.mjs`, `arc.mjs`, `player-combat.mjs` | Rise `.mcol.13020` (`BVHM`) → MHGU `SBC\xff` (`-g00`/`-w00`) with 4-state `edge_flags`, `5.0 GU` concavity threshold, quad primitive merging, `grco` grid & multi-group `allocHint`; `BDD`/`HDE`/`HTS`/`dttune` combat writers; `GU → RS → GU` roundtrip benchmark (`roundtrip-bench`). |
+| **MT Framework Format Core** (`mtf-gu/`) | `arc.mjs`, `lmt.mjs`, `ctc-sbc.mjs`, `gui-mss.mjs`, `player-combat.mjs`, `mod-diff.mjs`, `tex2dds.mjs`, `arm32.mjs` | Zero-dependency parsers, serializers, and semantic diff tools for `ARC\0`, `LMT` (4-channel frame events), `CTC\0` cloth chains, `SBC\xff` stage collisions, `rGUI`/`MSS\0`, `HTS`/`PMA`/`FUP`/`PSL`, and GU textures. |
+| **GU → Rise Stage Pipeline** (`re-rise/stage/`) | `sbc2mcol.mjs`, `mcol-build.mjs`, `mcol-model.mjs`, `mcol-oracle.mjs`, `gu-stage-mod.mjs`, `gu-stage-tex.mjs`, `stage-mesh*.mjs`, `mdf2-clone.mjs`, `dds2tex-ext.mjs`, `ainvm*.mjs`, `questmap-add.mjs`, `cset.mjs`, `rszwalk.mjs` | MHGU `SBC\xff` → Rise `.mcol.13020` (`BVHM-32`) with authentic dual-layer collision (player-only `tcBoss` inner walls + outer monster boundary walls) & monster envelope `.ainvm.14` navmesh generation; GU stage `.mod`/`.mrl`/`.tex` → Rise `.mesh`/`.mdf2.23`/BC7 `.tex.28`; multi-slot `questmap.scn.20` folder insertion & MCOL BVH oracle. |
+| **GU → Rise Monster & Motion Pipeline** (`re-rise/` & `re-rise/port/`) | `gu2mesh.mjs`, `gunm2nrrt.mjs`, `tex2dds.mjs`, `dds2tex.mjs`, `mesh.mjs`, `mdf2.mjs`, `motlist.mjs`, `motwrite.mjs`, `clip-edit.mjs`, `clip-track-add.mjs`, `newem/motsim.mjs`, `port/retarget-x.mjs`, `port/clip-graft.mjs`, `port/hits.mjs` | GU `.mod` → Rise `.mesh` skinning conversion; GU normal map → Rise `NRRT`/`NRMR` BC7; bind-space delta skeletal retargeting (`retarget-x.mjs`, 8-IK CCD foot alignment, `guCodeYaw`, arc-length bone chain resampling); `CLIP` track grafting & offline `.motlist.528` pointer-relocation simulator (`motsim.mjs`); GU `attackdata`/`hitsize` → Rise `.rcol` (`rcol.mjs`/`rcolgrow.mjs`). |
+| **RE Engine Binary Core** (`re-rise/`) | `rsz.mjs`, `usr-write.mjs`, `bhvt-write.mjs`, `playmotion-write.mjs`, `scn-insert.mjs`, `msg-write.mjs`, `vendor/rcol*.mjs` | Pure Node.js binary readers/writers for `RSZ`, `.user.2`, `.motfsm2.43` behavior trees, `.scn.20`, `.msg`, and `.rcol`. |
+| **Cross-Engine Specs** (`docs/`) | [CROSS-ENGINE-SYMMETRY-MTF-RE.md](docs/CROSS-ENGINE-SYMMETRY-MTF-RE.md), [CLOTH-CHAIN-AND-STAGE-COLLISION.md](docs/CLOTH-CHAIN-AND-STAGE-COLLISION.md) | Dual-engine symmetry matrix, Capcom `SBC\xff` 4-state `edge_flags` / quad `Primitive` / multi-group `allocHint` findings, and `GU → RS → GU` empirical benchmarks. |
 
 ---
 
-## Quick Start / 快速上手
+## Quick Start & Verification / 快速上手与离线验证
 
-Requires **Node.js 18+** (zero `npm install` needed).
+Requires **Node.js 18+** (`npm install` is not required — zero external dependencies).
 
 ```bash
-# Run built-in clean-room self-test (9/9 synthetic + roundtrip + negative-control assertions)
+# Run all 6 offline clean-room test suites (zero retail assets required)
 npm test
-
-# Print attribution & license credits
-node src/rise-to-gu.mjs credits
-
-# Inspect a Rise .mcol.13020 collision file
-node src/rise-to-gu.mjs mcol-info <file.mcol.13020> --json
-
-# Convert Rise .mcol.13020 -> MHGU ground/wall SBC\xff files
-node src/rise-to-gu.mjs mcol2sbc <in.mcol.13020> --out-dir <outDir> --scale 100 --cell 300 --merge-quads --json
-
-# Convert MHGU SBC\xff -> lightweight Rise .mcol.13020
-node src/rise-to-gu.mjs sbc2mcol-lite <in.sbc> <out.mcol.13020> --scale 0.01 --preserve-tags --json
-
-# Run GU -> Rise -> GU roundtrip fidelity benchmark on a user-supplied .sbc or stage .arc
-node src/rise-to-gu.mjs roundtrip-bench <file.sbc|map.arc> --json
-
-# Inspect MHGU bodydata / attackdata files
-node src/rise-to-gu.mjs bdd-info <file.bodydata> --json
-node src/rise-to-gu.mjs hde-info <file.attackdata> --json
 ```
 
-Optional verification against your own legally extracted Rise `.mcol.13020` file:
+Individual CLI examples:
 
 ```bash
-node test/rise-to-gu.selftest.mjs --real-mcol <path/to/stage.mcol.13020>
-```
+# --- Rise -> GU ---
+node mtf-gu/rise-to-gu.mjs credits
+node mtf-gu/rise-to-gu.mjs mcol-info <stage.mcol.13020> --json
+node mtf-gu/rise-to-gu.mjs mcol2sbc <stage.mcol.13020> --out-dir <outDir> --scale 100 --cell 300 --merge-quads --json
+node mtf-gu/rise-to-gu.mjs sbc2mcol-lite <in.sbc> <out.mcol.13020> --scale 0.01 --preserve-tags --json
+node mtf-gu/rise-to-gu.mjs roundtrip-bench <file.sbc|map.arc> --json
 
----
-
-## Repository Layout / 目录结构
-
-```text
-rise-to-gu/
-├── src/
-│   ├── rise-to-gu.mjs     # Main CLI & Rise <-> MHGU conversion library
-│   ├── ctc-sbc.mjs        # Clean-room MHGU CTC\0 & SBC\xff parser/serializer/builder
-│   ├── arc.mjs            # Clean-room MHGU ARC\0 container reader/packer
-│   └── player-combat.mjs  # Clean-room MHGU HTS/PMA/FUP/PSL parsers & writers
-├── test/
-│   └── rise-to-gu.selftest.mjs  # Zero-asset offline test suite (positive + negative controls)
-├── package.json
-└── LICENSE                # MIT License
+# --- GU -> Rise ---
+node re-rise/stage/sbc2mcol.mjs --selftest
+node re-rise/stage/sbc2mcol.mjs inspect <mXX.arc> --json
+node re-rise/stage/mcol-oracle.mjs <stage.mcol.13020>
+node re-rise/gu2mesh.mjs <gu.mod> <donor.mesh> <bonemap.json> <out.mesh>
+node re-rise/newem/motsim.mjs <custom.motlist.528>
 ```
 
 ---
 
 ## Legal & Clean-Room Notice / 合规声明
 
-- This repository contains **no game files, textures, models, collision binaries, encryption keys, or copyrighted assets**.
-- All tests run 100% offline on small programmatically generated synthetic fixtures.
+- This repository contains **no game files, textures, models, collision binaries, RSZ type dumps, encryption keys, or copyrighted retail assets**.
+- All default tests run 100% offline on small synthetic fixtures generated at runtime.
 - Licensed under the [MIT License](LICENSE).

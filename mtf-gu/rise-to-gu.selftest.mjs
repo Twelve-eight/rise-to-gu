@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // Clean-room self-test for `tools/mhgu/rise-to-gu.mjs` and `ctc-sbc.mjs` SBC construction.
 // Runs 100% offline with synthetic fixtures (zero retail assets required), plus optional
 // `--real-mcol <path>` verification against a user-supplied Rise `.mcol.13020` file.
@@ -32,11 +32,11 @@ import {
   patchHtsGroup,
   encodeDttuneHitzoneRows,
   DEFAULT_SBC_ATTRS,
-} from '../src/rise-to-gu.mjs';
-import { readHts, writeHts, HTS_MAGIC, HTS_VERSION } from '../src/player-combat.mjs';
+} from './rise-to-gu.mjs';
+import { readHts, writeHts, HTS_MAGIC, HTS_VERSION } from './player-combat.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI = path.join(__dirname, '..', 'src', 'rise-to-gu.mjs');
+const CLI = path.join(__dirname, 'rise-to-gu.mjs');
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 
 let passed = 0;

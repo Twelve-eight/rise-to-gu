@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // Clean-room bidirectional Rise <-> MHGU collision & combat-data converter toolkit.
 //
 // SPDX-License-Identifier: MIT
@@ -6,10 +6,10 @@
 // Acknowledgements & License Attribution:
 //   This clean-room JavaScript/ESM toolkit is independently implemented under the MIT License
 //   with zero Capcom retail assets and zero external dependencies.
-//   The Rise -> MHGU conversion design 鈥?including SBC\xff from-scratch edge convexity flags,
+//   The Rise -> MHGU conversion design — including SBC\xff from-scratch edge convexity flags,
 //   `grco` allocHint/work-buffer sizing, climbable wall vertical projection with top step-up bands,
 //   walkable branch/rope normal elevation, MCOL v13020 BVHM attribute extraction, and Rise rcol ->
-//   GU BDD/HDE/HTS/dttune mapping conventions 鈥?was informed by studying Aboliax's public-domain
+//   GU BDD/HDE/HTS/dttune mapping conventions — was informed by studying Aboliax's public-domain
 //   (The Unlicense) project:
 //     - Aboliax, "MHGU-Recomp-Training-Area"
 //       https://github.com/Aboliax/MHGU-Recomp-Training-Area (License: The Unlicense)
@@ -17,12 +17,12 @@
 //   public domain for the Monster Hunter modding community.
 //
 // Usage:
-//   node src/rise-to-gu.mjs mcol-info <file.mcol.13020> [--json]
-//   node src/rise-to-gu.mjs mcol2sbc <in.mcol.13020> --out-dir <dir> [--scale 100] [--origin x,y,z] [--cell 300] [--json]
-//   node src/rise-to-gu.mjs sbc2mcol-lite <in.sbc> <out.mcol.13020> [--scale 0.01] [--json]
-//   node src/rise-to-gu.mjs bdd-info <file.bodydata> [--json]
-//   node src/rise-to-gu.mjs hde-info <file.attackdata> [--json]
-//   node src/rise-to-gu.mjs credits
+//   node mtf-gu/rise-to-gu.mjs mcol-info <file.mcol.13020> [--json]
+//   node mtf-gu/rise-to-gu.mjs mcol2sbc <in.mcol.13020> --out-dir <dir> [--scale 100] [--origin x,y,z] [--cell 300] [--json]
+//   node mtf-gu/rise-to-gu.mjs sbc2mcol-lite <in.sbc> <out.mcol.13020> [--scale 0.01] [--json]
+//   node mtf-gu/rise-to-gu.mjs bdd-info <file.bodydata> [--json]
+//   node mtf-gu/rise-to-gu.mjs hde-info <file.attackdata> [--json]
+//   node mtf-gu/rise-to-gu.mjs credits
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -63,7 +63,7 @@ export const DEFAULT_SBC_ATTRS = Object.freeze({
 });
 
 export const CREDITS_TEXT = [
-  'rise-to-gu.mjs 鈥?Clean-room Rise <-> MHGU Collision & Combat Format Mirror (MIT License)',
+  'rise-to-gu.mjs — Clean-room Rise <-> MHGU Collision & Combat Format Mirror (MIT License)',
   '',
   'Acknowledgements:',
   '  - Aboliax (https://github.com/Aboliax/MHGU-Recomp-Training-Area, License: The Unlicense)',
@@ -1098,13 +1098,13 @@ export { computeSbcEdgeFlags, buildSbcFromGroups, buildSbcFromMesh, resolveSbcGr
 function usage() {
   return [
     'Usage:',
-    '  node src/rise-to-gu.mjs mcol-info <file.mcol.13020> [--json]',
-    '  node src/rise-to-gu.mjs mcol2sbc <in.mcol.13020> --out-dir <dir> [--scale 100] [--origin x,y,z] [--cell 300] [--merge-quads] [--json]',
-    '  node src/rise-to-gu.mjs sbc2mcol-lite <in.sbc> <out.mcol.13020> [--scale 0.01] [--preserve-tags] [--json]',
-    '  node src/rise-to-gu.mjs roundtrip-bench <file.sbc|map.arc> [--no-quads] [--json]',
-    '  node src/rise-to-gu.mjs bdd-info <file.bodydata> [--json]',
-    '  node src/rise-to-gu.mjs hde-info <file.attackdata> [--json]',
-    '  node src/rise-to-gu.mjs credits',
+    '  node mtf-gu/rise-to-gu.mjs mcol-info <file.mcol.13020> [--json]',
+    '  node mtf-gu/rise-to-gu.mjs mcol2sbc <in.mcol.13020> --out-dir <dir> [--scale 100] [--origin x,y,z] [--cell 300] [--merge-quads] [--json]',
+    '  node mtf-gu/rise-to-gu.mjs sbc2mcol-lite <in.sbc> <out.mcol.13020> [--scale 0.01] [--preserve-tags] [--json]',
+    '  node mtf-gu/rise-to-gu.mjs roundtrip-bench <file.sbc|map.arc> [--no-quads] [--json]',
+    '  node mtf-gu/rise-to-gu.mjs bdd-info <file.bodydata> [--json]',
+    '  node mtf-gu/rise-to-gu.mjs hde-info <file.attackdata> [--json]',
+    '  node mtf-gu/rise-to-gu.mjs credits',
     '',
     'Acknowledgements: Informed by Aboliax\'s public-domain (The Unlicense) MHGU-Recomp-Training-Area.',
   ].join('\n');
