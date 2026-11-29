@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // MH Rise motlist (.motlist.528) model + writer with relocation. Copy of
-// G:/tmp/kb-OpusMotWriter/motwrite.mjs; this version lets a mot grow and shifts later payloads
+// Derived from clean-room motwrite layout; this version lets a mot grow and shifts later payloads
 // and the tail. Report: .tmp/reports-opus/mot-grow.md.
 //
 // Model (offsets inside a mot are relative to the mot start; motlist offsets are absolute):
@@ -54,7 +54,7 @@ export function loaderSites(buf) {
  * points at — to `dstAt`, and shifts every 8-aligned word whose value lies in the HALF-OPEN range [srcAt, srcEnd).
  * A word holding exactly srcEnd is the block's one-past end marker (the next clip array's address; the same shape
  * appears in vanilla lists whose block ends at the file's end, where the value equals the file size: 25 files per
- * G:/tmp/S-B/MotlistLoadSim/MotlistLoadSim.md). Such a word is copied VERBATIM, i.e. left pointing into the donor
+ * MotlistLoadSim analysis). Such a word is copied VERBATIM, i.e. left pointing into the donor
  * file, which is out of file as soon as the donor is larger than the target — em057_00: donor em057_00_02 (5,744,492 B)
  * block 2:309 end marker 0x573b90 copied into the 2,272,800 B em057_00_100 list, where motsim reports
  * `rec[57].clip[0] block+0x10: result ... outside file`.
@@ -108,7 +108,7 @@ export function valueWidth(ch, fmt, comp) {
 }
 // Coefficient bytes per block. Translation (ch 0) fmt 2 with a single animated component (comp 1/2/3) stores 16 B
 // (span, low + the two constant axes), not 8: S-C 2026-10-30 census over the 242 host-clone lists of
-// G:/tmp/NewEmMulti/wex32 found every ch0 fmt2 comp1 (47) and comp2 (349) block followed by exactly 8 non-zero bytes
+// Corpus check found every ch0 fmt2 comp1 (47) and comp2 (349) block followed by exactly 8 non-zero bytes
 // up to the next key range; with 8 here writeMot dropped those bytes (the em008_00_07 "8-byte" integrity failure of
 // newstate/motlist-append, payloads 52/53/54).
 export function coefLen(ch, fmt, comp) {
@@ -316,7 +316,7 @@ export function parseMotlistModel(buf) {
   // pointers and u32 values (+ zero u32) that fall into the payload range, so the target
   // range, not the region, separates them.
   // Run 3: CLIP param values (u32 + zero u32) still fell in range. Inside validated CLIP
-  // structs (layout: G:/tmp/kb-motlist-events/gen.mjs parseSlot) only the 11 ptr fields are
+  // structs (parseSlot layout) only the 11 ptr fields are
   // pointers; table/key/param records [ptr0, ptr2 + 32*nParams) are skipped.
   const skip = clipRecordRanges(buf, tail).map(([a, b]) => [a - tail, b - tail]);
   let tailPtrs = scanTailPointers(buf, tail, tail)
@@ -423,8 +423,8 @@ export function decodeBlock(b) {
   }
   // fmt 2 / comp 1|2|3 rotation: one quaternion component per key, a u16 code against [low, low + span]
   // (coef = span f32, low f32), the other two vector components 0, w = +sqrt(1 - c^2); comp 1|2|3 = X|Y|Z.
-  // Layout [C] over 96,480 blocks / 5,384,887 keys (G:/tmp/S-C/New769B.md, follow-up 2: reverse coef order out of
-  // [-1, 1] on 2,174 blocks, unsigned smooth on 87,543 vs 877); axis [C] by the jmap IK constraint (G:/tmp/S-C/Fmt2Axis.md:
+  // Layout [C] over 96,480 blocks / 5,384,887 keys (reverse coef order out of
+  // [-1, 1] on 2,174 blocks, unsigned smooth on 87,543 vs 877); axis [C] by the jmap IK constraint (Fmt2Axis:
   // identity wins 6,309/6,309 effector/target tests over 2,226 clips, 0.007 m median gap vs 1.9-3.1 m for any other axis).
   if (b.ch === 1 && fmt === 2 && comp >= 1 && comp <= 3 && b.coef && b.coef.length >= 8) {
     const span = b.coef.readFloatLE(0), low = b.coef.readFloatLE(4), axis = comp - 1;
@@ -437,7 +437,7 @@ export function decodeBlock(b) {
     return out;
   }
   // ch1 fmt4 comp 1|2|3: one RAW f32 quaternion component (no coef); comp 1|2|3 = X|Y|Z (|c| <= 1 on all 86,101
-  // blocks of the 242 wex32 lists; retarget-x's decodeBlockX already read it this way). G:/tmp/S-C/Fmt2Axis.md follow-up.
+  // blocks of the 242 motion lists; retarget-x's decodeBlockX already read it this way). Fmt2Axis follow-up.
   if (b.ch === 1 && fmt === 4 && comp >= 1 && comp <= 3) {
     const axis = comp - 1;
     for (let i = 0; i < b.keys; i += 1) {
@@ -451,7 +451,7 @@ export function decodeBlock(b) {
   // ch1 fmt7 / fmt8 comp0: three packed codes against coef span[4] then low[4] (pair 4 = the derived-w range, as in
   // fmt3-6). fmt7 = 3 x 18 bit read BIG-endian, fmt8 = 3 x 21 bit read LITTLE-endian. Calibrated by the exporter's
   // range coverage (codes hit 0 and 2^bits-1 per component): fmt7 674/674 blocks, every other width/order <= 185;
-  // fmt8 230/230, others <= 56; XYZ is the only component order with |xyz| <= 1 (G:/tmp/S-C/Fmt2Axis.md follow-up).
+  // fmt8 230/230, others <= 56; XYZ is the only component order with |xyz| <= 1 (Fmt2Axis follow-up).
   if (b.ch === 1 && (fmt === 7 || fmt === 8) && comp === 0 && b.coef && b.coef.length >= 32) {
     const bits = fmt === 7 ? 18 : 21, max = 2 ** bits - 1, n = fmt;
     const span = [0, 1, 2].map((c) => b.coef.readFloatLE(4 * c)), low = [0, 1, 2].map((c) => b.coef.readFloatLE(16 + 4 * c));

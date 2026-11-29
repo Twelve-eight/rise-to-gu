@@ -1,7 +1,7 @@
 {
   "name": "rise-to-gu",
-  "version": "1.1.0",
-  "description": "Clean-room bidirectional Monster Hunter Generations Ultimate (MT Framework) <-> Monster Hunter Rise (RE Engine) format & asset conversion toolkit",
+  "version": "1.2.0",
+  "description": "Clean-room bidirectional Monster Hunter Generations Ultimate (MT Framework) <-> Monster Hunter Rise (RE Engine) format, conversion, and 6-dimension offline audit toolkit",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -12,12 +12,21 @@
     ".": "./mtf-gu/rise-to-gu.mjs",
     "./mtf-gu/ctc-sbc": "./mtf-gu/ctc-sbc.mjs",
     "./mtf-gu/arc": "./mtf-gu/arc.mjs",
+    "./mtf-gu/mod": "./mtf-gu/mod.mjs",
     "./mtf-gu/lmt": "./mtf-gu/lmt.mjs",
     "./mtf-gu/player-combat": "./mtf-gu/player-combat.mjs",
     "./mtf-gu/gui-mss": "./mtf-gu/gui-mss.mjs",
     "./re-rise/sbc2mcol": "./re-rise/stage/sbc2mcol.mjs",
     "./re-rise/retarget": "./re-rise/port/retarget-x.mjs",
-    "./re-rise/gu2mesh": "./re-rise/gu2mesh.mjs"
+    "./re-rise/gu2mesh": "./re-rise/gu2mesh.mjs",
+    "./re-rise/clip-edit": "./re-rise/clip-edit.mjs",
+    "./re-rise/clip-track-add": "./re-rise/clip-track-add.mjs",
+    "./re-rise/motsim": "./re-rise/newem/motsim.mjs",
+    "./re-rise/audit/chain48": "./re-rise/audit/chain48.mjs",
+    "./re-rise/audit/kinematics-lbs-audit": "./re-rise/audit/kinematics-lbs-audit.mjs",
+    "./re-rise/audit/shell-epv-closure-gate": "./re-rise/audit/shell-epv-closure-gate.mjs",
+    "./re-rise/audit/hitbox-reconcile": "./re-rise/audit/hitbox-reconcile.mjs",
+    "./re-rise/audit/audit-lua-hooks": "./re-rise/audit/audit-lua-hooks.mjs"
   },
   "bin": {
     "rise-to-gu": "./mtf-gu/rise-to-gu.mjs"
@@ -26,6 +35,9 @@
     "test": "node test/run-all.mjs",
     "test:rise-to-gu": "node mtf-gu/rise-to-gu.selftest.mjs",
     "test:sbc2mcol": "node re-rise/stage/sbc2mcol.mjs --selftest",
+    "test:audit-6d": "node test/audit-6d-selftest.mjs",
+    "test:chain48": "node re-rise/audit/chain48.mjs --selftest",
+    "test:lua-hooks": "node re-rise/audit/audit-lua-hooks.mjs --selftest",
     "credits": "node mtf-gu/rise-to-gu.mjs credits"
   },
   "keywords": [

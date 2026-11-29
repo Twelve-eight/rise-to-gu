@@ -6,7 +6,7 @@
 // (relocating the offset table), and reports per-section PASS/FAIL vs the
 // donor file when the donor's own geometry is re-fed (self-consistency test).
 //
-// Decoded/derivable sections (see G:/tmp/SE/AinvmSemantics.md):
+// Decoded/derivable sections:
 //   - tri records: indices, packed bytes (policy: boundary 0x19, walkable
 //     interior 0x18, wall 0x08/0x10 side-alternating, link 0x00 optional),
 //     per-edge f32 (boundary len², walkable (len+0.6)², wall 100000.0,
@@ -24,8 +24,8 @@
 //     --selftest: regenerate sections from the donor's own geometry and
 //     compare byte-for-byte; prints per-section PASS/FAIL and exits
 //     nonzero if any decoded section fails.
-import fs from "fs";
-import { parse } from "file:///G:/omp%20works/MHRS/tools/stage/ainvm.mjs";
+import fs from "node:fs";
+import { parse } from "./ainvm.mjs";
 
 const u32 = v => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0, 0); return b; };
 const f32b = v => { const b = Buffer.alloc(4); b.writeFloatLE(v, 0); return b; };

@@ -12,6 +12,7 @@ const suites = [
   ['mtf-gu/player-combat.selftest.mjs', []],
   ['mtf-gu/gui-mss.selftest.mjs', []],
   ['test/re-rise-smoke.mjs', []],
+  ['test/audit-6d-selftest.mjs', []],
 ];
 
 let passed = 0;

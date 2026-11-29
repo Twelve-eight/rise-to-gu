@@ -8,8 +8,8 @@
 // repoint the slot record's `u64@rec+0x00` at the new copy.  Nothing else in the file moves.
 //
 // Measured layout this tool relies on (all of it re-checked against the input before it writes;
-// a mismatch is a REFUSE, never a best effort).  Counts below are over the 638-motlist corpus at
-// G:/tmp/CellCorpus/ext638 (41,880 blocks / 33,077 clip-array regions):
+// a mismatch is a REFUSE, never a best effort).  Counts below are over a 638-motlist corpus
+// (41,880 blocks / 33,077 clip-array regions):
 //
 //   block            [0] 64 B header: +0x00 (reloc), +0x08 sub (reloc, 8-aligned),
 //                        +0x10 recordsAt (reloc), +0x18 ((nTracks-1)<<32), +0x20 {1, x} [U],
@@ -65,6 +65,7 @@
 //      input, asserts the file-length delta and the byte-diff set, and runs `newem/motsim.mjs`.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { murmur3, loadNames, decodeClip, fieldMap, resolveClipRegion } from "./clip-edit.mjs";
 import { simulate } from "./newem/motsim.mjs";
@@ -249,10 +250,14 @@ export function parseClipStrict(buf, blockAt, blockEnd, opts = {}) {
     });
   }
   for (let t = 0; t < nTracks; t += 1) {
+    const tr = tracks[t];
+    if (tr.childCount > 0 && (tr.childIndex <= t || tr.childIndex + tr.childCount > nTracks)) {
+      refuse(`block ${blockAt} track ${t}: child range [${tr.childIndex}..${tr.childIndex + tr.childCount - 1}] invalid or self-cyclic (nTracks=${nTracks})`);
+    }
     const next = t + 1 < nTracks ? tracks[t + 1].firstKey : nKeys;
-    if (tracks[t].firstKey > next) refuse(`block ${blockAt}: track ${t} firstKey ${tracks[t].firstKey} > next track's ${next}`);
+    if (tr.firstKey > next) refuse(`block ${blockAt}: track ${t} firstKey ${tr.firstKey} > next track's ${next}`);
     if (next > nKeys) refuse(`block ${blockAt}: track ${t} key span ends at ${next} > nKeys ${nKeys}`);
-    tracks[t].keySpan = [tracks[t].firstKey, Math.max(tracks[t].firstKey, next)];
+    tr.keySpan = [tr.firstKey, Math.max(tr.firstKey, next)];
   }
 
   const keys = [];
@@ -947,6 +952,7 @@ function writeClip(out, base, rel, clip, edit, geom, region, copySlack = true) {
     const tb = Buffer.from(edit.trackBytes);
     const root = out.subarray(rel + geom.trackRel, rel + geom.trackRel + LAYOUT.trackStride);
     root.writeUInt16LE(clip.tracks[0].childCount + 1, 0);            // Root: one more child
+    if (clip.tracks[0].childCount === 0) root.writeBigUInt64LE(1n, 0x18); // first child is track 1, never Root (0)
     tb.copy(out, rel + geom.trackRel + clip.nTracks * LAYOUT.trackStride);
   }
   // key table
@@ -1092,9 +1098,10 @@ export function verify(buf, out, model, plan, info, opts = {}) {
     // every pre-existing track / key / param decodes identically
     for (let t = 0; t < a.nTracks; t += 1) {
       const x = a.tracks[t], y = b.tracks[t];
-      // the only intended change to a pre-existing track is the Root record's child count
+      // the only intended change to a pre-existing track is the Root record's child count (and childIndex 0->1 when first child added)
       const childExpect = edit && t === 0 ? x.childCount + 1 : x.childCount;
-      eq(`${childExpect}/${x.leafKeys}/${x.murmur}/${x.hash}/${x.nameOff}/${x.childIndex}/${x.firstKey}/${x.cls}`,
+      const childIdxExpect = edit && t === 0 && x.childCount === 0 ? 1 : x.childIndex;
+      eq(`${childExpect}/${x.leafKeys}/${x.murmur}/${x.hash}/${x.nameOff}/${childIdxExpect}/${x.firstKey}/${x.cls}`,
         `${y.childCount}/${y.leafKeys}/${y.murmur}/${y.hash}/${y.nameOff}/${y.childIndex}/${y.firstKey}/${y.cls}`, `track ${t}`);
     }
     for (let k = 0; k < a.nKeys; k += 1) {
@@ -1183,7 +1190,7 @@ export function verify(buf, out, model, plan, info, opts = {}) {
 // simulate() takes a path; verification works on buffers, so materialise them under the workspace
 // scratch dir (`MHRS` tool convention) and remove them again.
 const SIM_TMP = [];
-const SIM_DIR = process.env.CLIP_TRACK_ADD_TMP || "G:/tmp/clip-track-add";
+const SIM_DIR = process.env.CLIP_TRACK_ADD_TMP || path.join(os.tmpdir(), "clip-track-add");
 function simulatePath(bytes, plan, tag) {
   fs.mkdirSync(SIM_DIR, { recursive: true });
   const p = path.join(SIM_DIR, `${path.basename(plan.simName ?? "motlist")}-${process.pid}-${tag}-${plan.slotId}.motlist.528`);

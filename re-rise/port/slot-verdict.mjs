@@ -1,14 +1,14 @@
 // slot-verdict.mjs -- one definition of the per-slot gate verdict, shared by every producer and consumer.
 //
 // retarget-x.mjs computes the gates of one retargeted slot; the `motions` stage of port-monster.mjs turns them into
-// `slotGates` (G:/tmp/Port/<gu>/motions/stage.json), newstate.mjs records them as `motion.retargetQuality`, and
+// `slotGates` (motions/stage.json), newstate.mjs records them as `motion.retargetQuality`, and
 // helpers/final-status.mjs counts them. A gate that could not be formed is recorded as 'SKIP': headRms without a
 // bonemap head row, yawEnd without a yaw bone, footRms without a leg-height series, and footRms+feetFk for a clip
 // with no planted-foot span.
 //
 // Until 2026-11-08 `gateAll` was `every(v => v !== 'FAIL')`, so SKIP read as PASS and the pass count did not depend on
 // the feet at all. Gore Magala 100:432 counts as `written, all gates pass` with `metrics.footDeviation` 5.3865 m
-// (G:/tmp/Port/em071_00/newstate/_work/retarget-b100/result.json: footRms/feetFk SKIP, plantRuns {L:[],R:[]}), and so
+// (em071_00 retarget-b100 result.json: footRms/feetFk SKIP, plantRuns {L:[],R:[]}), and so
 // does Rathian motions 09:72 with 1.0791 m, while a MEASURED 0.0777 m fails `feetFk` (Rathian 00:1, plantRuns 1/1).
 // The same hole hides clips whose series were never formed: Rathian motions 00:134 counts 120/120 planted frames but
 // has no plant run, so both foot gates are SKIP.

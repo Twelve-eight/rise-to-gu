@@ -5,7 +5,7 @@
 //        node motsim.mjs --verbose <...>      (print every relocation)
 //        node motsim.mjs --max N <...>        (cap printed problems per file, default 40)
 //
-// Model (all RVAs are into the decrypted image G:/tmp/mhrs-dump/mhrise-image.bin):
+// Model (RVAs correspond to RE Engine motlist v528 loader fixup routines):
 //   0x754b840 motlist loader   : header +0x10/+0x18/+0x20/+0x28, per record rec+0x00,
 //                                per clip-array element, per mot-payload-table entry.
 //   0x472f9d0 mot fixup        : mot +0x10..+0x58, [mot+0x10] struct (0x50 stride),
@@ -55,6 +55,7 @@ class Sim {
     this.log = [];
     this.depth = 0;
     this.seen = new Set();        // recursion guard for read-only traversals
+    this.walkStack = new Set();   // active ancestor set to detect 0x4730160 infinite recursion cycles
     this.stats = { relocs: 0, blocks: 0, subs: 0, mots: 0, walks: 0 };
     this.census = [];             // t18 entry counts, for the "vanilla never has this" check
   }
@@ -474,8 +475,14 @@ class Sim {
         this.index(e + 0x10n, to58v, 2, `${tag}.t18[${i}]+0x10`);
         const c0 = this.r16(e, `${tag}.t18[${i}]+0x00`);
         const c2 = this.r16(e + 2n, `${tag}.t18[${i}]+0x02`);
-        this.census.push({ tag: `${tag}.t18[${i}]`, c0, c2, i18: this.r64(e + 0x18n, "idx"), i20: this.r64(e + 0x20n, "idx"), off: this.off(e) });
-        if (c0) this.index(e + 0x18n, a18, 0x28, `${tag}.t18[${i}]+0x18`);
+        const rawI18 = this.r64(e + 0x18n, "idx");
+        this.census.push({ tag: `${tag}.t18[${i}]`, c0, c2, i18: rawI18, i20: this.r64(e + 0x20n, "idx"), off: this.off(e) });
+        if (c0) {
+          if (rawI18 !== false && (rawI18 <= BigInt(i) || rawI18 + BigInt(c0) > BigInt(c12))) {
+            this.prob("cycle", e + 0x18n, `${tag}.t18[${i}]+0x18: invalid/self-cyclic childIndex=${rawI18} count=${c0} nTracks=${c12}`);
+          }
+          this.index(e + 0x18n, a18, 0x28, `${tag}.t18[${i}]+0x18`);
+        }
         else { this.writes.set(e + 0x18n, (this.writes.get(e + 0x18n) || 0)); this.store64(e + 0x18n, 0n, `${tag}.t18[${i}]+0x18`); }
         if (c2) { if (a20 !== false) this.index(e + 0x20n, a20, 0x48, `${tag}.t18[${i}]+0x20`); }
         else { this.writes.set(e + 0x20n, (this.writes.get(e + 0x20n) || 0)); this.store64(e + 0x20n, 0n, `${tag}.t18[${i}]+0x20`); }
@@ -563,10 +570,15 @@ class Sim {
   // 0x4730160 / 0x47302b0 : read-only tree walk (dereferences, never writes pointers)
   // =====================================================================
   walk160(entry, tag) {
+    if (this.walkStack.has(entry)) {
+      this.prob("cycle", entry, `${tag}: track tree cycle at 0x${this.off(entry).toString(16)} (would stack-overflow 0x4730160)`);
+      return;
+    }
     if (this.depth > 10) return;
     const key = entry.toString(16) + "|" + tag.split("[").length;
     if (this.seen.has(key)) return;
     this.seen.add(key);
+    this.walkStack.add(entry);
     this.depth++;
     try {
       this.stats.walks++;
@@ -595,7 +607,7 @@ class Sim {
             }
           }
         }
-    } finally { this.depth--; }
+    } finally { this.depth--; this.walkStack.delete(entry); }
   }
 }
 

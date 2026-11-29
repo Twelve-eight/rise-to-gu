@@ -56,10 +56,10 @@
 //      roundtrip / main / ScnError are exported (readScn, buildPlan and applyOps
 //      already were).
 //
-// Usage (cwd G:/omp works):
-//   node MHRS/tools/scn-insert.mjs roundtrip <in.scn.20> <dump.json> <out>
-//   node MHRS/tools/scn-insert.mjs apply <in.scn.20> <dump.json> <ops.json> <out>
-//   node MHRS/tools/scn-insert.mjs inspect <in.scn.20> <dump.json> <index...>
+// Usage:
+//   node re-rise/scn-insert.mjs roundtrip <in.scn.20> <dump.json> <out>
+//   node re-rise/scn-insert.mjs apply <in.scn.20> <dump.json> <ops.json> <out>
+//   node re-rise/scn-insert.mjs inspect <in.scn.20> <dump.json> <index...>
 //
 // ops.json (indices are OLD instance / userdata indices of the input file):
 //   { "insert": [ { "name": "meat", "before": 6737 | "end", "clone": 6579,
@@ -73,9 +73,7 @@
 
 import fs from "node:fs";
 import { pathToFileURL, fileURLToPath } from "node:url";
-
-const RSZ_TOOL = process.env.RSZ_MJS || "G:/omp works/MHRS/tools/rsz.mjs";
-const { parseRsz } = await import(pathToFileURL(RSZ_TOOL).href);
+import { parseRsz } from "./rsz.mjs";
 
 const SCN_MAGIC = 0x004e4353;
 const RSZ_MAGIC = 0x005a5352;
@@ -139,7 +137,7 @@ function alignmentOf(fromAbs, toAbs) {
 // ---------------------------------------------------------------------------
 // GameObjectInfo (T1) table: 32 B rows from 0x40, row count at SCN+0x04, followed by the
 // FolderInfo table (count at +0x0c, offset at u64 +0x18, 8 B rows {i32 objectId, i32 parentId}).
-// Row layout from G:/tmp/kb-OpusFixRszScn/gen-objects.mjs, which measured it on
+// Row layout from SCN object-table analysis, which measured it on
 // stmresident.scn.20 and proved it by full object-table coverage:
 //   guid[16], i32 objectId, i32 parentId, u16 componentCount, u16 ukn, i32 prefabId
 // objectId/parentId index the RSZ OBJECT TABLE, and the componentCount objects that follow

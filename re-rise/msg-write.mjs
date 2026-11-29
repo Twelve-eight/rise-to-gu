@@ -85,7 +85,7 @@ import crypto from "node:crypto";
 
 export const GMSG_VERSION = 0x20220626;
 
-// via::Language, MHRS-private/enums/Enums_Internal.hpp L122134-122175 (same table as
+// via::Language enum table (same table as
 // tools/msg.mjs).
 export const LANGS = [
   ["ja", "Japanese"], ["en", "English"], ["fr", "French"], ["it", "Italian"],

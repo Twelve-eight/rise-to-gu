@@ -5,6 +5,7 @@
 //   - MHGU/tools/mhgu/mod-diff.mjs semantic diff integration for HTS/PMA/FUP/PSL
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -26,13 +27,13 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, 'player-combat.mjs');
-const QUEST_ARC_DIR = 'G:/mhgu-romfs/romfs/nativeNX/arc/player/quest';
-const TMP_ROOT = `G:/tmp/mhgu-wave6-selftest-${process.pid}`;
+const QUEST_ARC_DIR = process.env.MHGU_ROMFS ? path.join(process.env.MHGU_ROMFS, 'nativeNX/arc/player/quest') : '';
+const TMP_ROOT = path.join(os.tmpdir(), `mhgu-wave6-selftest-${process.pid}`);
 
 function runCli(args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, TEMP: 'G:/tmp', TMP: 'G:/tmp' },
+    env: { ...process.env },
   });
 }
 
@@ -199,7 +200,7 @@ try {
       console.log(`  RomFS verified: HTS=${summary.romfsCounts.hts}, PMA=${summary.romfsCounts.pma}, FUP=${summary.romfsCounts.fup}, PSL=${summary.romfsCounts.psl}`);
     });
   } else {
-    console.log('SKIP RomFS scan (G:/mhgu-romfs/romfs/nativeNX/arc/player/quest not present; synthetic controls active)');
+    console.log('SKIP RomFS scan (MHGU_ROMFS not set or not present; synthetic controls active)');
   }
 
   // -------------------------------------------------------------------------

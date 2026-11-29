@@ -4,7 +4,7 @@
 // donor slot's CLIP block.
 //
 // API
-//   import { appendSlotFrom } from "G:/tmp/PortStages/slot-donor.mjs";
+//   import { appendSlotFrom } from "./slot-donor.mjs";
 //   const { out, info } = appendSlotFrom(targetBuf, donorBuf, donorId, newId);
 //     targetBuf  Buffer of the list that gains the slot
 //     donorBuf   Buffer of the list holding the donor slot (pass targetBuf for the same-list path)
@@ -23,7 +23,7 @@
 //   buf = out;      // was: appendSlots(...) then, when the slot had a block, ce.cloneBlock via temp files
 // A donor slot without a CLIP block yields a new slot with `rec+0 = 0` and no block bytes.
 //
-// What moves and why (every rule re-derived from bytes; numbers in G:/tmp/PortStages/SlotDonor.md):
+// What moves and why (every rule re-derived from bytes; see SlotDonor spec):
 //   * payload — copied byte for byte and stored 16-aligned like every other payload. All pointers inside a mot
 //     are mot-relative (header @12/@16/@56/@88 + the post-section u64s, `scanMotPointers` in
 //     MHRS/tools/motwrite.mjs; writeMot(parseMot(payload)) reproduces 1132/1132 payloads of the census lists
@@ -46,12 +46,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-const TOOLS = "G:/omp works/MHRS/tools";
-const { parseMotlistModel, writeMotlist, parseMot } = await import(pathToFileURL(path.join(TOOLS, "motwrite.mjs")).href);
-const { parseMotlist } = await import(pathToFileURL(path.join(TOOLS, "motlist.mjs")).href);
-const ce = await import(pathToFileURL(path.join(TOOLS, "clip-edit.mjs")).href);
+import { parseMotlistModel, writeMotlist, parseMot } from "../motwrite.mjs";
+import { parseMotlist } from "../motlist.mjs";
+import * as ce from "../clip-edit.mjs";
 
 const REC = 72; // slot record bytes in the tail table
 const align = (x, a) => (x + a - 1) & ~(a - 1);
@@ -104,7 +101,7 @@ function payloadOf(model, buf, entryIndex) {
 
 // A list's first mot carries the skeleton (@12 = 0, @16 = skeleton offset). Copied into a list it has to look
 // like every other payload: @16 = the payload extent, @12 = one past the NUL of the clip name at @88 —
-// measured on 1105/1105 non-first payloads of 22 lists (G:/tmp/PortStages/SlotDonor.md).
+// measured on 1105/1105 non-first payloads of 22 lists.
 function asNonFirst(payload, size) {
   if (u32(payload, 12) !== 0) return null;
   const nameAt = u32(payload, 88);

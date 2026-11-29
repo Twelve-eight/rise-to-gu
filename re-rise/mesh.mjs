@@ -6,7 +6,7 @@
 // table and the LOD / group / submesh table. Format: docs/formats/mesh-motion.md,
 // section P5 (`.mesh` vertices and indices) and the section "网格 LOD / 子网格表".
 // Bytes were checked against the pre-made dumps
-// MHRS-private/mesh-motion-probe/logs/slices/r2-mesh.txt (sm031_002_01, 2144 B,
+// Verified against small-prop and monster mesh samples (sm031_002_01, 2144 B,
 // full hex) and .../logs/glm-submesh.txt (four samples: f_wst350, m_wst335,
 // m_leg602, sm031).
 //

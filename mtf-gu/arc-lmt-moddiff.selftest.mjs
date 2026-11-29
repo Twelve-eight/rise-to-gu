@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -18,16 +19,18 @@ const ARC_CLI = path.join(HERE, 'arc.mjs');
 const LMT_CLI = path.join(HERE, 'lmt.mjs');
 const MODDIFF_CLI = path.join(HERE, 'mod-diff.mjs');
 
-const W07_ARC = 'G:/mhgu-romfs/romfs/nativeNX/arc/player/quest/w07.arc';
-const EM001_ARC = 'G:/mhgu-romfs/romfs/nativeNX/arc/enemy/em001_00.arc';
-const TMP_ROOT = `G:/tmp/mhgu-wave2c-selftest-${process.pid}`;
+const ROMFS_ROOT = process.env.MHGU_ROMFS || '';
+const W07_ARC = ROMFS_ROOT ? path.join(ROMFS_ROOT, 'nativeNX/arc/player/quest/w07.arc') : '';
+const EM001_ARC = ROMFS_ROOT ? path.join(ROMFS_ROOT, 'nativeNX/arc/enemy/em001_00.arc') : '';
+const HAS_ROMFS = Boolean(W07_ARC && EM001_ARC && fs.existsSync(W07_ARC) && fs.existsSync(EM001_ARC));
+const TMP_ROOT = path.join(os.tmpdir(), `mhgu-wave2c-selftest-${process.pid}`);
 
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 
 function runCli(script, args, extraEnv = {}) {
   return spawnSync(process.execPath, [script, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, TEMP: 'G:/tmp', TMP: 'G:/tmp', ...extraEnv },
+    env: { ...process.env, ...extraEnv },
   });
 }
 
@@ -40,12 +43,45 @@ async function check(name, fn) {
 
 try {
   fs.mkdirSync(TMP_ROOT, { recursive: true });
-  assert.ok(fs.existsSync(W07_ARC), `missing test fixture ${W07_ARC}`);
-  assert.ok(fs.existsSync(EM001_ARC), `missing test fixture ${EM001_ARC}`);
 
-  const w07Buf = fs.readFileSync(W07_ARC);
-  const em001Buf = fs.readFileSync(EM001_ARC);
+  // Synthetic ARC fixture (always available with zero retail assets)
+  const synthArcBuf = packArc([
+    { name: 'enemy\\em001\\mod\\em001_00_BM', typeHash: 0x241f5deb, data: Buffer.from('synth-tex-data') },
+    { name: 'enemy\\em001\\mod\\em001_00', typeHash: 0x2749c8a8, data: Buffer.from('synth-mrl-data') },
+    { name: 'enemy\\em001\\mod\\em001_00', typeHash: 0x58a15856, data: Buffer.from('synth-mod-data') },
+    { name: 'enemy\\em001\\mot\\em001_00_0', typeHash: 0x76820d81, data: Buffer.from('synth-lmt-placeholder') },
+  ]);
+  const synthArcPath = path.join(TMP_ROOT, 'synth.arc');
+  fs.writeFileSync(synthArcPath, synthArcBuf);
 
+  await check('arc library & CLI extract -> pack roundtrip + TEX->MRL->MOD fallback on synthetic ARC', () => {
+    const extDir = path.join(TMP_ROOT, 'synth-ext');
+    const packedPath = path.join(TMP_ROOT, 'synth-repacked.arc');
+    assert.equal(runCli(ARC_CLI, ['extract', synthArcPath, extDir]).status, 0);
+    assert.ok(fs.existsSync(path.join(extDir, ORDER_MANIFEST)));
+    assert.equal(runCli(ARC_CLI, ['pack', extDir, packedPath]).status, 0);
+    assert.equal(runCli(ARC_CLI, ['roundtrip-check', packedPath]).status, 0);
+    const a1 = readArc(synthArcBuf, 'synth');
+    const a2 = readArc(fs.readFileSync(packedPath), 'repacked');
+    assert.equal(a2.count, a1.count);
+    for (let i = 0; i < a1.count; i++) {
+      assert.equal(a2.entries[i].name, a1.entries[i].name);
+      assert.equal(Buffer.compare(inflateEntry(fs.readFileSync(packedPath), a2.entries[i]), inflateEntry(synthArcBuf, a1.entries[i])), 0);
+    }
+    fs.unlinkSync(path.join(extDir, ORDER_MANIFEST));
+    const fbPath = path.join(TMP_ROOT, 'synth-fallback.arc');
+    assert.equal(runCli(ARC_CLI, ['pack', extDir, fbPath]).status, 0);
+    const fb = readArc(fs.readFileSync(fbPath), 'fb');
+    const stageOf = h => (h === 0x241f5deb ? 0 : h === 0x2749c8a8 ? 1 : h === 0x58a15856 ? 2 : 3);
+    for (let i = 1; i < fb.entries.length; i++) {
+      assert.ok(stageOf(fb.entries[i - 1].typeHash) <= stageOf(fb.entries[i].typeHash));
+    }
+  });
+
+  const w07Buf = HAS_ROMFS ? fs.readFileSync(W07_ARC) : null;
+  const em001Buf = HAS_ROMFS ? fs.readFileSync(EM001_ARC) : null;
+
+  if (HAS_ROMFS) {
   // -------------------------------------------------------------------------
   // 1. ARC roundtrip + exact 0..548 order + stage fallback + Major 4 checks
   // -------------------------------------------------------------------------
@@ -106,6 +142,7 @@ try {
       assert.ok(stageOf(fb.entries[i - 1].typeHash) <= stageOf(fb.entries[i].typeHash), `stage inversion at [${i}]`);
     }
   });
+  }
 
   await check('arc negative controls: magic, version, zlib, size, 64B name, non-Latin1, embedded NUL', () => {
     assert.throws(() => readArc(Buffer.from('NOPE\x11\x00\x00\x00\x00\x00\x00\x00', 'latin1')), /bad magic/);
@@ -133,14 +170,15 @@ try {
   // -------------------------------------------------------------------------
   // 2. LMT +0x34 events & boundary hardening (Nit 5)
   // -------------------------------------------------------------------------
-  const w07Arc = readArc(w07Buf, W07_ARC);
-  const w07LmtEntry = w07Arc.entries.find(e => e.name === 'player\\mot\\w07\\w07');
-  const w07LmtBuf = inflateEntry(w07Buf, w07LmtEntry, W07_ARC);
+  const w07Arc = HAS_ROMFS ? readArc(w07Buf, W07_ARC) : null;
+  const w07LmtEntry = w07Arc ? w07Arc.entries.find(e => e.name === 'player\\mot\\w07\\w07') : null;
+  const w07LmtBuf = w07LmtEntry ? inflateEntry(w07Buf, w07LmtEntry, W07_ARC) : null;
 
-  const em001Arc = readArc(em001Buf, EM001_ARC);
-  const em001LmtEntry = em001Arc.entries.find(e => e.name.endsWith('em001_00_0'));
-  const em001LmtBuf = inflateEntry(em001Buf, em001LmtEntry, EM001_ARC);
+  const em001Arc = HAS_ROMFS ? readArc(em001Buf, EM001_ARC) : null;
+  const em001LmtEntry = em001Arc ? em001Arc.entries.find(e => e.name.endsWith('em001_00_0')) : null;
+  const em001LmtBuf = em001LmtEntry ? inflateEntry(em001Buf, em001LmtEntry, EM001_ARC) : null;
 
+  if (HAS_ROMFS) {
   await check('LMT +0x34 events positive control: w07.arc player\\mot\\w07\\w07 has non-empty 4-slot events', () => {
     const lmt = readLmt(w07LmtBuf, 'w07');
     const used = lmt.motions.filter(Boolean);
@@ -177,6 +215,7 @@ try {
       }
     }
   });
+  }
 
   await check('LMT boundary checks: <8B header, bad magic, negative eventOffset, count=0 sentinel, flags&2 skip', () => {
     assert.throws(() => readLmt(Buffer.from('LMT')), /too small/);
@@ -230,7 +269,8 @@ try {
     assert.throws(() => parseIps(Buffer.concat([ips3Buf, Buffer.from('\x01\x02\x03')])), /truncated|missing EOF/);
 
     // Run CLI with nonexistent FLAT -> must NOT crash, degrades gracefully to rawHex
-    const rNoFlat = runCli(MODDIFF_CLI, ['patch', ips3Path, '--json'], { FLAT: 'G:/tmp/nonexistent.bin' });
+    const nonExistentFlat = path.join(TMP_ROOT, 'nonexistent.bin');
+    const rNoFlat = runCli(MODDIFF_CLI, ['patch', ips3Path, '--json'], { FLAT: nonExistentFlat });
     assert.equal(rNoFlat.status, 0, rNoFlat.stderr);
     const jNoFlat = JSON.parse(rNoFlat.stdout);
     assert.equal(jNoFlat.flatAvailable, false);
@@ -240,11 +280,14 @@ try {
     assert.equal(jNoFlat.hunks[2].rawHex, 'aabb');
 
     // Run `arc` subcommand with nonexistent FLAT -> must succeed without needing flat image
-    const rArcNoFlat = runCli(MODDIFF_CLI, ['arc', W07_ARC, W07_ARC, '--json'], { FLAT: 'G:/tmp/nonexistent.bin' });
+    const targetArc = HAS_ROMFS ? W07_ARC : synthArcPath;
+    const expectedIdent = HAS_ROMFS ? 175 : 4;
+    const rArcNoFlat = runCli(MODDIFF_CLI, ['arc', targetArc, targetArc, '--json'], { FLAT: nonExistentFlat });
     assert.equal(rArcNoFlat.status, 0, rArcNoFlat.stderr);
-    assert.equal(JSON.parse(rArcNoFlat.stdout).identicalCount, 175);
+    assert.equal(JSON.parse(rArcNoFlat.stdout).identicalCount, expectedIdent);
   });
 
+  if (HAS_ROMFS) {
   await check('mod-diff.mjs LMT keyframe-only mutation detected + end-to-end modRoot + error collection', async () => {
     // Keyframe-only mutation on real w07 LMT (motion[1] track[0] first keyframe byte flipped)
     const kfBaseArc = packArc([{ name: 'player\\mot\\w07\\w07', typeHash: 0x76820d81, data: w07LmtBuf }]);
@@ -313,7 +356,7 @@ try {
     fs.writeFileSync(path.join(romfsArcDir, 'w07.arc'), packArc(modEntries));
 
     const outDir = path.join(TMP_ROOT, 'diff-out');
-    const rMod = runCli(MODDIFF_CLI, ['mod', modRoot, '--romfs', 'G:/mhgu-romfs/romfs', '--out', outDir, '--json']);
+    const rMod = runCli(MODDIFF_CLI, ['mod', modRoot, '--romfs', ROMFS_ROOT, '--out', outDir, '--json']);
     assert.equal(rMod.status, 0, rMod.stderr);
     const json = JSON.parse(rMod.stdout);
     assert.equal(json.patches.length, 2);
@@ -332,36 +375,43 @@ try {
     assert.ok(fs.existsSync(path.join(outDir, 'DIFF-REPORT.md')));
     assert.ok(fs.existsSync(path.join(outDir, 'diff.json')));
   });
+  } else {
+    console.log('SKIP RomFS checks (set MHGU_ROMFS to enable real-ARC checks; synthetic controls active)');
+  }
 
   // -------------------------------------------------------------------------
   // 4. Rigorous CLI exit code closure (0 / 1 / 2) for all 3 tools
   // -------------------------------------------------------------------------
   await check('CLI exit code closure (0 / 1 / 2) for arc.mjs, lmt.mjs, mod-diff.mjs', () => {
-    const w07LmtPath = path.join(TMP_ROOT, 'w07.76820d81');
-    const em001LmtPath = path.join(TMP_ROOT, 'em001_00_0.76820d81');
-    fs.writeFileSync(w07LmtPath, w07LmtBuf);
-    fs.writeFileSync(em001LmtPath, em001LmtBuf);
-
+    const cliArc = HAS_ROMFS ? W07_ARC : synthArcPath;
     // arc.mjs: 0, 1, 2
-    assert.equal(runCli(ARC_CLI, ['roundtrip-check', W07_ARC]).status, 0);
+    assert.equal(runCli(ARC_CLI, ['roundtrip-check', cliArc]).status, 0);
     assert.equal(runCli(ARC_CLI, ['list', path.join(TMP_ROOT, 'does-not-exist.arc')]).status, 1);
     assert.equal(runCli(ARC_CLI, []).status, 2);
     assert.equal(runCli(ARC_CLI, ['unknown-cmd']).status, 2);
 
     // lmt.mjs: 0, 1, 2 (including --bogus -> 2)
-    const rW07Ev = runCli(LMT_CLI, ['events', w07LmtPath]);
-    assert.equal(rW07Ev.status, 0);
-    assert.equal(JSON.parse(rW07Ev.stdout).withNonZeroEvents, 80);
-    const rEmEv = runCli(LMT_CLI, ['events', em001LmtPath]);
-    assert.equal(rEmEv.status, 0);
-    assert.equal(JSON.parse(rEmEv.stdout).withNonZeroEvents, 0);
-    assert.equal(runCli(LMT_CLI, ['events', w07LmtPath, '9999']).status, 1);
+    if (HAS_ROMFS) {
+      const w07LmtPath = path.join(TMP_ROOT, 'w07.76820d81');
+      const em001LmtPath = path.join(TMP_ROOT, 'em001_00_0.76820d81');
+      fs.writeFileSync(w07LmtPath, w07LmtBuf);
+      fs.writeFileSync(em001LmtPath, em001LmtBuf);
+      const rW07Ev = runCli(LMT_CLI, ['events', w07LmtPath]);
+      assert.equal(rW07Ev.status, 0);
+      assert.equal(JSON.parse(rW07Ev.stdout).withNonZeroEvents, 80);
+      const rEmEv = runCli(LMT_CLI, ['events', em001LmtPath]);
+      assert.equal(rEmEv.status, 0);
+      assert.equal(JSON.parse(rEmEv.stdout).withNonZeroEvents, 0);
+      assert.equal(runCli(LMT_CLI, ['events', w07LmtPath, '9999']).status, 1);
+      assert.equal(runCli(LMT_CLI, ['events', w07LmtPath, '--bogus']).status, 2);
+    } else {
+      assert.equal(runCli(LMT_CLI, ['events', path.join(TMP_ROOT, 'missing.lmt')]).status, 1);
+    }
     assert.equal(runCli(LMT_CLI, []).status, 2);
-    assert.equal(runCli(LMT_CLI, ['events', w07LmtPath, '--bogus']).status, 2);
 
     // mod-diff.mjs: 0, 1, 2
     assert.equal(runCli(MODDIFF_CLI, ['--selftest']).status, 0);
-    assert.equal(runCli(MODDIFF_CLI, ['arc', W07_ARC, path.join(TMP_ROOT, 'missing.arc')]).status, 1);
+    assert.equal(runCli(MODDIFF_CLI, ['arc', cliArc, path.join(TMP_ROOT, 'missing.arc')]).status, 1);
     assert.equal(runCli(MODDIFF_CLI, []).status, 2);
     assert.equal(runCli(MODDIFF_CLI, ['patch', '--bogus']).status, 2);
   });

@@ -2,7 +2,7 @@
 // cset.mjs - reader/writer primitives for MH Rise .cset.3 (ColliderSet "field zone") files.
 // Used by atlas.mjs (read-only atlas) and zone-edit.mjs (editor). No CLI.
 //
-// Layout (derived in the report G:/tmp/SE/ZoneEcPopAtlas.md sec.2-3):
+// Layout (derived from RE Engine cset binary structure):
 //   header 0x40 B
 //     0x00 "CSET"          0x04 u32 [U]            0x08 u32 nodeCount
 //     0x0c u32 [U]         0x10 u32 rszSize        0x20 u64 firstNode (=0x40)

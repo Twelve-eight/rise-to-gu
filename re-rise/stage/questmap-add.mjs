@@ -16,11 +16,9 @@
 // Equal-length rename only (m21 -> m60): the new instance is a byte copy of the source instance with its UTF-16 text
 // replaced, so no field encoding is re-derived. The result is parsed back with rsz.mjs and compared field by field.
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import { parseRsz } from "../rsz.mjs";
 
-const RSZ = process.env.RSZ_MJS || "G:/omp works/MHRS/tools/rsz.mjs";
-const DUMP = process.env.RSZ_DUMP || "G:/omp works/MHRS-private/rszmhrise.json";
-const { parseRsz } = await import(pathToFileURL(RSZ).href);
+const DUMP = process.env.RSZ_DUMP || "";
 
 const alignUp = (p, a) => Math.ceil(p / a) * a;
 

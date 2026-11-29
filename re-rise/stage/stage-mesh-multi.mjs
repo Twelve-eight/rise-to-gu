@@ -48,7 +48,7 @@
 //     meshes exist, e.g. m21a00_hondou).
 
 import fs from "node:fs";
-import { parse, parseObj } from "file:///G:/omp%20works/MHRS/tools/stage/stage-mesh.mjs";
+import { parse, parseObj } from "./stage-mesh.mjs";
 
 const MAGIC = 0x4853454d; // "MESH"
 const CLUSTER_FLAG = 0x08; // low byte of u32@16: cluster region present

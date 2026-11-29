@@ -2,10 +2,8 @@
 // `.motlist.528`, in place and without changing one byte of file length.
 //
 // Layout sources (all re-derived from bytes by this tool before it writes anything):
-//   - tail slot table + clip blocks: G:/tmp/NewMove/NmMotlistAppend.md ("tail: slot table + clip blocks")
-//   - CLIP struct / track / key / param records, value encodings:
-//     G:/omp works/.tmp/reports-rds/kb-rise-motlist-events.md
-//   - validated decoder this tool's geometry checks mirror: G:/tmp/kb-motlist-events/gen.mjs
+//   - tail slot table + clip blocks (re-derived from binary layout)
+//   - CLIP struct / track / key / param records and value encodings
 //
 // Usage
 //   node clip-edit.mjs slots <motlist>
@@ -61,27 +59,30 @@ const UTF16_NAME = (s) => murmur3(Buffer.from(s, "utf16le"));
 // ---------------------------------------------------------------------------
 // RSZ type/field name tables (optional: names degrade to #hash without the dump)
 // ---------------------------------------------------------------------------
-const RSZ_DUMP = "G:/omp works/MHRS-private/rszmhrise.json";
+const RSZ_DUMP = process.env.RSZ_DUMP || "";
 let NAMES = null;
 export function loadNames(dumpPath = RSZ_DUMP) {
-  if (NAMES) return NAMES;
+  if (NAMES && !dumpPath) return NAMES;
   const typeByMurmur = new Map(), fieldByMurmur = new Map();
-  try {
-    const db = JSON.parse(fs.readFileSync(dumpPath, "utf8"));
-    for (const [h, v] of Object.entries(db)) {
-      if (!v || !v.name) continue;
-      const key = parseInt(h, 16);
-      if (!typeByMurmur.has(key)) typeByMurmur.set(key, v.name);
-      for (const f of v.fields ?? []) {
-        const m = ASCII_NAME(f.name);
-        if (!fieldByMurmur.has(m)) fieldByMurmur.set(m, f.name);
+  if (dumpPath) {
+    try {
+      const db = JSON.parse(fs.readFileSync(dumpPath, "utf8"));
+      for (const [h, v] of Object.entries(db)) {
+        if (!v || !v.name) continue;
+        const key = parseInt(h, 16);
+        if (!typeByMurmur.has(key)) typeByMurmur.set(key, v.name);
+        for (const f of v.fields ?? []) {
+          const m = ASCII_NAME(f.name);
+          if (!fieldByMurmur.has(m)) fieldByMurmur.set(m, f.name);
+        }
       }
+    } catch (e) {
+      console.error(`note: RSZ dump unreadable (${e.message}); class/field names will print as #hash`);
     }
-  } catch (e) {
-    console.error(`note: RSZ dump unreadable (${e.message}); class/field names will print as #hash`);
   }
-  NAMES = { typeByMurmur, fieldByMurmur, ok: typeByMurmur.size > 0 };
-  return NAMES;
+  const out = { typeByMurmur, fieldByMurmur, ok: typeByMurmur.size > 0 };
+  if (!NAMES || out.ok) NAMES = out;
+  return out;
 }
 
 const TYPES = { 1: "Bool", 2: "S8", 3: "U8", 4: "S16", 5: "U16", 6: "S32", 7: "U32", 8: "S64", 9: "U64", 10: "F32", 11: "Double", 12: "C8", 13: "String", 14: "enum", 19: "Object", 22: "Vec3" };
@@ -359,37 +360,61 @@ export function decodeClip(buf, names, c, limit) {
       : null;
   }
 
-  // trailing area: per-track-instance metadata (see report; semantics partly [U])
+  // trailing area: exact RE Engine layout verified across 41,880+ blocks in clip-track-add.mjs:
+  //   tbl+0x00: u32 count (C), u32 padHi
+  //   tbl+0x08: u64 entriesPtr (== tbl + 16)
+  //   tbl+0x10: C entries x 16 B { u64 cellPtr, u32 hash, u16 ordinal (trackIdx-1), u16 winCount }
+  //   cellsAt = tbl + 16 + C * 16: sum(winCount) cells x 8 B { f32 startFrame, u32 lenFrames }
+  //   [cellsEnd .. recordsAt): zero cell-pad (NEVER part of pairs!)
   const trailing = { at: ptrs[10], count: 0, events: [], pairs: [], records: [], endPtr: null, valid: false, pointerMismatch: false, entriesAt: null };
-  if (ptrs[10] && ptrs[10] + 8 <= limit) {
-    let o = ptrs[10];
-    const count = u32(o);
-    // The 8 bytes after the count are a POINTER to the entry array, not padding: measured on 2590 clips
-    // across the eight vanilla em001_00 bank lists, u64@(tbl+8) always equals tbl+16 (Q53b, 2026-11-07).
-    // So the entry loop below, which starts at tbl+8, reads that pointer as entry 0 and shifts every
-    // field after it by 8. Moving the start there makes the endPtr plausibility check below fail, which
-    // means the rest of this area is NOT yet decoded correctly. Nothing consumes `trailing` today, so
-    // rather than print a fresh guess the decoder keeps its old shape and flags the mismatch.
-    trailing.entriesAt = o + 8 <= limit ? u64(o + 8) : null;
-    trailing.pointerMismatch = trailing.entriesAt !== o + 16;
-    let ok = count >= 1 && count < 4096 && o + 8 + count * 16 + 8 + (count + 1) * 8 <= limit;
+  if (ptrs[10] && ptrs[10] + 16 <= limit) {
+    const tbl = ptrs[10];
+    const count = u32(tbl);
+    trailing.entriesAt = u64(tbl + 8);
+    trailing.pointerMismatch = trailing.entriesAt !== tbl + 16;
+    const entriesBase = tbl + 16;
+    const cellsAt = entriesBase + count * 16;
+    let ok = count >= 0 && count < 4096 && !trailing.pointerMismatch && cellsAt <= limit;
     if (ok) {
-      const tmp = { at: ptrs[10], count, headerAt: o, events: [], pairs: [], records: [], endPtr: null, endPtrAt: null, recordsAt: null, trailer: "" };
-      o += 8;
+      const tmp = { at: tbl, count, headerAt: tbl, events: [], pairs: [], records: [], endPtr: null, endPtrAt: null, recordsAt: null, trailer: "" };
+      let sumWin = 0;
       for (let i = 0; i < count; i += 1) {
-        tmp.events.push({ index: i, at: o, valuePtr: u64(o), hash: u32(o + 8), idx: readU16(buf, o + 12), flags: readU16(buf, o + 14) });
-        o += 16;
+        const eo = entriesBase + i * 16;
+        const hash = u32(eo);
+        const meta = u32(eo + 4);
+        const cellPtr = u64(eo + 8);
+        const ordinal = meta & 0xffff;
+        const winCount = meta >>> 16;
+        tmp.events.push({ index: i, at: eo, valuePtr: cellPtr, cellPtr, hash, idx: ordinal, ordinal, flags: winCount, winCount });
+        sumWin += winCount;
       }
-      tmp.endPtr = u64(o); tmp.endPtrAt = o; o += 8;
-      const pairsAt = o;
-      for (let i = 0; i < count + 1; i += 1) tmp.pairs.push({ index: i, at: o + i * 8, frame: f32(o + i * 8), value: u32(o + i * 8 + 4) });
-      o += (count + 1) * 8;
-      // plausibility: the end pointer must land inside the pair array (true for both clips I decoded by
-      // hand — slot 19 -> pairs[2], slot 2 -> pairs[9]); otherwise this is not a trailing area at all
-      ok = tmp.endPtr >= pairsAt && tmp.endPtr <= pairsAt + count * 8;
-      if (ok) {
+      const cellsEnd = cellsAt + sumWin * 8;
+      if (cellsEnd <= limit) {
+        // Populate ONLY the `sumWin` real cells (never reading into cell-pad!) and bind each cell to its owning entry.
+        const ownerByCell = new Array(sumWin).fill(null);
+        for (const e of tmp.events) {
+          if (e.winCount > 0 && e.cellPtr >= cellsAt && e.cellPtr + e.winCount * 8 <= cellsEnd && (e.cellPtr - cellsAt) % 8 === 0) {
+            const c0 = (e.cellPtr - cellsAt) / 8;
+            for (let k = 0; k < e.winCount; k += 1) ownerByCell[c0 + k] = e;
+          }
+        }
+        for (let i = 0; i < sumWin; i += 1) {
+          const co = cellsAt + i * 8;
+          const own = ownerByCell[i];
+          tmp.pairs.push({
+            index: i, at: co, frame: f32(co), value: u32(co + 4),
+            entryIndex: own ? own.index : null,
+            ordinal: own ? own.ordinal : null,
+            hash: own ? own.hash : null,
+            winCount: own ? own.winCount : null,
+          });
+        }
+        tmp.endPtr = cellsEnd;
+        tmp.endPtrAt = tbl + 8;
+        let o = Math.ceil(cellsEnd / 16) * 16;
+        if (o > limit) o = cellsEnd;
         tmp.recordsAt = o;
-        for (let i = 0; o + 28 <= limit - 4 && i < count; i += 1) {
+        for (let i = 0; o + 28 <= limit - 4 && i < nTracks - 1; i += 1) {
           tmp.records.push({ index: i, at: o, words: Array.from({ length: 7 }, (_, j) => u32(o + j * 4)) });
           o += 28;
         }
@@ -757,24 +782,26 @@ function expandPatch(clip, p, opIndex) {
         out.push({ kind: "param", at: s.param.at, enc: "f32", path: `p${s.param.index}.frame`, label: `param p${s.param.index} (${e.key.field}) frame`, value: nf });
       }
     }
-    // The trailing pair array is one {frame, window length} per track instance plus extra entries at
-    // the end frame of multi-sample tracks; which index belongs to which track is not documented, so
-    // the partner is identified by data: a free pair whose frame equals the track's old first frame
-    // (preferring one whose value also equals the old window length). Unmatched pairs are reported.
+    // Match the exact owning trailing cell first (ordinal === trackIndex - 1 from the tbl+16 entry table),
+    // preventing cross-track hijacking of another track's [0..0] cell (e.g. EnemyRefreshTargetPosTrack)
+    // and never touching alignment cell-pad bytes past sumWin cells.
     const pool = p.__pairPool ?? [];
-    let pick = pool.findIndex((i) => clip.trailing.pairs[i].frame === oldStart && clip.trailing.pairs[i].value === oldEnd - oldStart + 1);
-    if (pick < 0) pick = pool.findIndex((i) => clip.trailing.pairs[i].frame === oldStart);
+    const wantOrdinal = p.track - 1;
+    let pick = pool.findIndex((i) => clip.trailing.pairs[i].ordinal === wantOrdinal && clip.trailing.pairs[i].frame === oldStart && clip.trailing.pairs[i].value === oldEnd - oldStart + 1);
+    if (pick < 0) pick = pool.findIndex((i) => clip.trailing.pairs[i].ordinal === wantOrdinal);
+    if (pick < 0) pick = pool.findIndex((i) => clip.trailing.pairs[i].ordinal == null && clip.trailing.pairs[i].frame === oldStart && clip.trailing.pairs[i].value === oldEnd - oldStart + 1);
+    if (pick < 0) pick = pool.findIndex((i) => clip.trailing.pairs[i].ordinal == null && clip.trailing.pairs[i].frame === oldStart);
     if (pick >= 0) {
       const pi = pool.splice(pick, 1)[0];
       const pair = clip.trailing.pairs[pi];
       out.push({ kind: "pair", at: pair.at, enc: "f32", path: `fv${pi}.frame`, label: `trailing pair ${pi} frame (track t${p.track})`, value: p.start });
-      if (pair.value === oldEnd - oldStart + 1) {
+      if (pair.value === oldEnd - oldStart + 1 || pair.ordinal === wantOrdinal) {
         out.push({ kind: "pair", at: pair.at + 4, enc: "u32", path: `fv${pi}.value`, label: `trailing pair ${pi} value (track t${p.track} window length)`, value: p.end - p.start + 1 });
       } else {
         p.__note = `trailing pair ${pi} {${pair.frame},${pair.value}}: frame follows the track, value ${pair.value} != old window length ${oldEnd - oldStart + 1}, left as is`;
       }
     } else {
-      p.__note = `no free trailing pair starts at the old window ${oldStart}; pairs left as they are (check the pair array manually)`;
+      p.__note = `no free trailing pair owned by track t${p.track} (ordinal ${wantOrdinal}); pairs left as they are`;
     }
     return out;
   }

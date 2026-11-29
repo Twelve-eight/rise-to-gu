@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -30,15 +31,15 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, 'ctc-sbc.mjs');
-const ROMFS_ARC_DIR = 'G:/mhgu-romfs/romfs/nativeNX/arc';
-const TMP_ROOT = `G:/tmp/mhgu-wave11-selftest-${process.pid}`;
+const ROMFS_ARC_DIR = process.env.MHGU_ROMFS ? path.join(process.env.MHGU_ROMFS, 'nativeNX/arc') : '';
+const TMP_ROOT = path.join(os.tmpdir(), `mhgu-wave11-selftest-${process.pid}`);
 
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 
 function runCli(args) {
   return spawnSync(process.execPath, [CLI, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, TEMP: 'G:/tmp', TMP: 'G:/tmp' },
+    env: { ...process.env },
   });
 }
 

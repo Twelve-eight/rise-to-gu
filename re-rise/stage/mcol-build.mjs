@@ -20,6 +20,8 @@
 //   node mcol-build.mjs grid <out.mcol.13020> <donor.mcol.13020> [n]
 
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   parseMcol, writeMcol, positions, triangles as modelTriangles, leaves as modelLeaves,
   NO_NEIGHBOUR,
@@ -489,7 +491,7 @@ export function selftest(file, outPath = null, { rays = 1000 } = {}) {
   const tris = extractTriangles(orig);
   const built = buildMcol({ triangles: tris, donor: buf, name: "rebuilt" });
   const outBuf = writeMcol(built);
-  const target = outPath ?? `G:/tmp/SE/McolFix/scratch/rebuilt-${file.split(/[\\/]/).pop()}`;
+  const target = outPath ?? path.join(os.tmpdir(), `rebuilt-${file.split(/[\\/]/).pop()}`);
   fs.mkdirSync(target.replace(/[\\/][^\\/]+$/, ""), { recursive: true });
   fs.writeFileSync(target, outBuf);
   const back = parseMcol(outBuf);

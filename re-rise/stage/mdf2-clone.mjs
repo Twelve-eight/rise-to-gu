@@ -27,7 +27,7 @@
 // untouched materials re-parse byte-identical.
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { parseMdf2, writeMdf2, nameHash, slotHash } from 'file:///G:/omp%20works/MHRS/tools/mdf2.mjs';
+import { parseMdf2, writeMdf2, nameHash, slotHash } from '../mdf2.mjs';
 
 const cloneMaterial = (m) => ({
   name: m.name, nameHash: m.nameHash, valueSize: m.valueSize, flags: m.flags, mmtr: m.mmtr,

@@ -1,6 +1,6 @@
 // rcol.mjs — RE Engine .rcol (collider/hit-data container) reader + writer for MH Rise.
 //
-// Format re-derived from MH Rise bytes (see G:/tmp/SD/RcolFormat769.md); RE-Engine-Lib
+// Format re-derived from MH Rise bytes (RCOL container spec); RE-Engine-Lib
 // (kagenocookie, MIT) RcolFile.cs used as a cross-check reference only.
 //
 // Container layout (all versions observed 4..57 in MHRS 16.0.0 paks):

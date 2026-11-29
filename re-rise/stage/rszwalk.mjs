@@ -16,10 +16,7 @@
 // element); arrays carry a u32 count after a 4 B alignment.
 
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
-
-const RSZ = "G:/omp works/MHRS/tools/rsz.mjs";
-const { parseRsz, classLayout } = await import(pathToFileURL(RSZ).href);
+import { parseRsz, classLayout } from "../rsz.mjs";
 
 const FIXED = new Map([
   ["Bool", 1], ["S8", 1], ["U8", 1], ["S16", 2], ["U16", 2], ["S32", 4], ["U32", 4], ["F32", 4],
@@ -27,7 +24,7 @@ const FIXED = new Map([
   ["Guid", 16], ["GameObjectRef", 16], ["Uri", 16],
 ]);
 
-export const loadDump = (p = "G:/omp works/MHRS-private/rszmhrise.json") => JSON.parse(fs.readFileSync(p, "utf8"));
+export const loadDump = (p = process.env.RSZ_DUMP || "") => JSON.parse(fs.readFileSync(p, "utf8"));
 const alignUp = (p, a) => Math.ceil(p / a) * a;
 
 export function fieldWidth(buf, pos, desc) {

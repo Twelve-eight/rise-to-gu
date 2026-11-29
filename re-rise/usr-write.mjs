@@ -1,7 +1,7 @@
 // Editable model + writer for RE Engine .user.2 (USR) files of Monster Hunter Rise.
 //
-// Own code. Layout facts (main session 2026-10-30, probes G:/tmp/UsrW/probe.mjs on em001 act_tbl files,
-// verified by byte-identical round trip over the corpus in G:/tmp/UsrW/):
+// Own code. Layout facts (2026-10-30, probes on em001 act_tbl files,
+// verified by byte-identical round trip over sampled .user.2 files):
 //   USR head 48 B   "USR\0", u32 resourceCount @4, u32 userdataCount @8, u32 infoCount @12 (0),
 //                   u64 resourceTable @16, u64 userdataTable @24, u64 rszOffset @32, u64 0 @40.
 //   resource table  u64 string offset per entry.

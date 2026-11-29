@@ -1,24 +1,22 @@
-// plan-rows.mjs -- the one parser for motion-plan rows (G:/tmp/Types/mplan-<gu>/plan.tsv) shared by every port stage.
+// plan-rows.mjs -- parser for motion-plan rows (plan.tsv) shared by every motion stage.
 //
-// The 20 plans share one header but were written by five different agents, and the GU side of a row is spelled
-// four ways (S-C 2026-10-30 survey of all 20 plans):
+// The 20 plans share one header, and the GU side of a row is spelled four ways:
 //   gu_lmt "em005_00_4"  gu_motion "em005_00_4#60 (1084)"   lmt#index, id in parentheses
 //   gu_lmt "em011_00_4"  gu_motion "em011_00_4#2"           lmt#index
 //   gu_lmt "em008_00_2"  gu_motion "515"                    motion id (index only in the evidence "(em008_00_2#3=105f)")
 //   gu_lmt "2"           gu_motion "15" / "530"             bare lmt number + index (< 256) or id (>= 256)
-// GU motion id = lmt * 256 + motion_index [C: 1597/1597 rows of G:/tmp/GuMoves/out/*/motions.tsv, and every plan that
-// writes both]. Every parse is checked against MHRS-private/kb/gu-motions-all.tsv (the motion must exist there and its
-// frame count must equal the row's gu_frames), and against any "<lmt>#<index>" the row's evidence names for the same arc.
+// GU motion id = lmt * 256 + motion_index. Every parse is checked against GU_MOTIONS_TSV (when configured)
+// and against any "<lmt>#<index>" the row's evidence names for the same arc.
 //
-//   import { readPlan, guPointer } from "file:///G:/omp works/MHRS/tools/port/plan-rows.mjs";
+//   import { readPlan, guPointer } from "./plan-rows.mjs";
 //   const { header, rows } = readPlan(planPath);            // rows: { line, cols: {name: value} }
 //   const p = guPointer(row.cols, gu);                       // { ok, lmt, lmtNo, index, id, frames, how } | { ok:false, why }
 //
-//   node MHRS/tools/port/plan-rows.mjs <plan.tsv> <gu_em>     self-check: every REPLACE/NEW row parsed or listed
+//   node re-rise/port/plan-rows.mjs <plan.tsv> <gu_em>       self-check: every REPLACE/NEW row parsed or listed
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const KB = "G:/omp works/MHRS-private/kb/gu-motions-all.tsv";
+const KB = process.env.GU_MOTIONS_TSV || "";
 let motions = null; // `${lmt}#${index}` -> frames
 let arcLmts = null; // arc -> Set(lmt names the arc ships)
 function loadMotions() {
@@ -35,7 +33,7 @@ function loadMotions() {
   return motions;
 }
 
-/** The lmt names one GU arc ships (MHRS-private/kb/gu-motions-all.tsv, column `arc`): Set("em001_00_0", ...).
+/** The lmt names one GU arc ships (gu-motions-all.tsv, column `arc`): Set("em001_00_0", ...).
  *  A variant arc carries the base monster's lmts under THEIR OWN names, not the variant's: arc em001_02 ships
  *  em001_00_0..3 plus its own em001_02_4, arc em002_04 ships em001_00_0..3 + em002_04_4 + em002_04_9 (kb
  *  gu-traits-all.tsv), and arc em002_00 even keeps the entries at another monster's directory. So `<gu>_<n>` cannot be
@@ -57,7 +55,7 @@ export function lmtsOfArc(gu) {
   return arcLmts.get(gu) ?? new Set();
 }
 
-/** Every motion the monster's own GU lmts ship (MHRS-private/kb/gu-motions-all.tsv rows whose lmt is `<gu>_<n>`):
+/** Every motion the monster's own GU lmts ship (gu-motions-all.tsv rows whose lmt is `<gu>_<n>`):
  *  [{ lmt: "em012_00_3", lmtNo: 3, index: 1, id: 769, frames }].  GuMoves' motions.tsv lists only the motions its tracer
  *  saw a play site for; a motion that is only a case value of a central action-id switch is missing there
  *  (em012_00: all of lmt 3, 19 motions) and so are its arms. */

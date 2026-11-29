@@ -44,7 +44,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { readMod, vertexPosition, meshTriangles } =
-  await import(pathToFileURL(path.resolve(HERE, '../../MHGU/tools/mhgu/mod.mjs')).href);
+  await import(pathToFileURL(path.resolve(HERE, '../mtf-gu/mod.mjs')).href);
 
 // Per-format skin/normal/uv layout (offsets in the GU vertex record). See mod.md "蒙皮字段".
 //   bones: [offset, kind, count]; w0: s16 at +6 / 32767; rest: how the other weights are stored.
@@ -57,7 +57,7 @@ const LAYOUT = {
   0xd877801b: { bones: [6, 'u8', 1], rest: 'one', normal: ['s8', 8], tangent: 12, uv: 16 },       // IASkinTBNLA1wt
   0xdb7da014: { bones: [12, 'u16', 2], rest: '1-w0', normal: ['u1010', 8], tangent: null, uv: null }, // IASkinBridge2wt: 2 x u16 @+12/+14 (byte +13 always 0; 2026-10-26)
   0x0cb68015: { bones: [8, 'u8', 4], rest: 'u8x4@12', normal: ['u1010', 16], tangent: null, uv: null }, // IASkinBridge4wt
-  // em072 (2026-10-27, G:/tmp/meshport-em072/fmt.mjs over all 12 meshes using them: weight sums 1, bone ids < 56,
+  // em072 (2026-10-27, verified over all 12 meshes using them: weight sums 1, bone ids < 56,
   // unit normals, tangent w +-127, uv in [0,1]): same skin fields as the formats above plus a second UV set
   // (equal to UV0 on every sampled mesh) and a constant colour 6d6d6dff.
   0xcc510026: { bones: [16, 'u8', 4], rest: 'f16x2@24', normal: ['s8', 8], tangent: 12, uv: 20 }, // 4wt, stride 44

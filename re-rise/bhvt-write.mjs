@@ -1,9 +1,7 @@
 // Editable model + writer for Monster Hunter Rise .motfsm2.43 files (mfs2 container + BHVT).
 //
-// Own code. Format facts: MHRS/docs/formats/mesh-motion.md (BHVT node table), the byte
-// re-derivation in G:/tmp/NewMove/NmBhvtWriter.md (dsv-remote, 2026-10-30) and the
-// main-session probes of 2026-10-30 on vanilla em001, vanilla em100 and the third-party
-// Glavenus FSM (G:/tmp/NewMove/{padprobe*,structprobe*,uvarprobe,rec136}.mjs):
+// Own code. Format facts: BHVT node table byte re-derivation (2026-10-30) and
+// FSM probes on vanilla em001, vanilla em100, and custom FSM containers:
 //
 //   mfs2 head (64 B)   u32 43, "mfs2", u64@0x10 = BHVT offset (64), u64@0x18 = transition map
 //                      (abs), u64@0x20 = transition data (abs), u64@0x28 = 16-B link block (abs),

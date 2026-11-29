@@ -45,7 +45,7 @@
 //
 // This file only *plans* writes; the callers apply them (bhvt-write's SegEdit patch callback and
 // newstate's `rsz.mjs set` patch list), so there is exactly one place that decides the target field.
-// License: GPL-3.0-or-later.
+// SPDX-License-Identifier: MIT
 
 import { classLayout } from "./rsz.mjs";
 

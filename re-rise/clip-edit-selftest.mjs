@@ -64,12 +64,8 @@ class CollisionError extends Error {
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 
-const DEFAULT_BASELINE_CANDIDATES = [
-  "G:/steam/steamapps/common/MonsterHunterRise/natives/stm/enemy/em001/03/mot/em001_03_02.motlist.528",
-  "G:/steam/steamapps/common/MonsterHunterRise/natives/stm/enemy/em001/00/mot/em001_03_02.motlist.528",
-];
-const DEFAULT_CANDIDATE =
-  "G:/omp works/MHRS-private/deploy-sets/em001-dreadqueen/receipts/p1-live/out-dual/natives/stm/enemy/em001/00/mot/chain-bank2.motlist.528";
+const DEFAULT_BASELINE_CANDIDATES = process.env.CLIP_EDIT_BASELINE ? [process.env.CLIP_EDIT_BASELINE] : [];
+const DEFAULT_CANDIDATE = process.env.CLIP_EDIT_CANDIDATE || "";
 
 function parseArgs(argv) {
   const out = { baseline: null, candidate: null, json: false };

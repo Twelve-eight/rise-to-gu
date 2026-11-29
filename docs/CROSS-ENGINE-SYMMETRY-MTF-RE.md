@@ -2,7 +2,7 @@
 
 - **Author Model**: Gemini 4 Neon (High)
 - **证据分级**：`[C]` 源码直读或实机/离线双轨实测；`[B]` 基于多样本归纳的工程规律。
-- **许可与鸣谢声明**：本文及配套洁净室工具（[ctc-sbc.mjs](../../tools/mhgu/ctc-sbc.mjs)、[rise-to-gu.mjs](../../tools/mhgu/rise-to-gu.mjs)、[rise-to-gu.selftest.mjs](../../tools/mhgu/rise-to-gu.selftest.mjs)）以 **MIT License** 独立实现，零 Capcom 零售资产。在研究 **Rise → GU** 与 **World → GU** 反向管线与双引擎对称性时，我们深度研读了 **Aboliax** 发布于公有领域（**The Unlicense**）的四座开源仓库：
+- **许可与鸣谢声明**：本文及配套洁净室工具（[ctc-sbc.mjs](../mtf-gu/ctc-sbc.mjs)、[rise-to-gu.mjs](../mtf-gu/rise-to-gu.mjs)、[rise-to-gu.selftest.mjs](../mtf-gu/rise-to-gu.selftest.mjs)）以 **MIT License** 独立实现，零 Capcom 零售资产。在研究 **Rise → GU** 与 **World → GU** 反向管线与双引擎对称性时，我们深度研读了 **Aboliax** 发布于公有领域（**The Unlicense**）的四座开源仓库：
   - `MHGU-Recomp-Training-Area`（<https://github.com/Aboliax/MHGU-Recomp-Training-Area>）
   - `MHGU-Recomp-World-Gunlance`（<https://github.com/Aboliax/MHGU-Recomp-World-Gunlance>）
   - `MHGU-Recomp-Part-Pictogram`（<https://github.com/Aboliax/MHGU-Recomp-Part-Pictogram>）
@@ -27,7 +27,7 @@
 
 ### 2.1 对称域 1：空间碰撞网格（GU `SBC\xff` ↔ Rise `.mcol.13020`）
 
-| 维度 | GU → Rise（[MHRS/tools/stage/sbc2mcol.mjs](../../../MHRS/tools/stage/sbc2mcol.mjs)） | Rise → GU（[MHGU/tools/mhgu/rise-to-gu.mjs](../../tools/mhgu/rise-to-gu.mjs) + [ctc-sbc.mjs](../../tools/mhgu/ctc-sbc.mjs)） | 对称性 / 断裂面结论 |
+| 维度 | GU → Rise（[re-rise/stage/sbc2mcol.mjs](../re-rise/stage/sbc2mcol.mjs)） | Rise → GU（[mtf-gu/rise-to-gu.mjs](../mtf-gu/rise-to-gu.mjs) + [ctc-sbc.mjs](../mtf-gu/ctc-sbc.mjs)） | 对称性 / 断裂面结论 |
 |---|---|---|---|
 | **单位尺度** | `× 0.01`（GU 厘米 → Rise 米） | `× 100.0`（Rise 米 → GU 厘米） | **严格线性对偶**（`100 GU = 1.0 m`） |
 | **空间加速结构** | 解析 `SBC` 三角形 → 构建 `BVHM-32` 层次包围盒 + `LEAF_DILATION ≈ 0.01 m` | 解析 `MCOL/BVHM` → 单节点 `BVHC` + 2D XZ 平面网格 `grco` + `allocHint = 8·nx·nz + 2·idx + 0x70` | 3D 层次树 vs 2D 网格加速；两者皆以三角形面索引为底层不变体 |
@@ -36,14 +36,14 @@
 | **攀爬与可行走斜坡** | Rise 侧直接支持翔虫与多角度攀爬 | GU 仅认垂直攀爬面（`ny = 0`）+ 顶部 `200 GU` `STEP_ATTR`（`dword2 = 0x01000100`）翻越带 + 树枝 `ny >= 0.9` | **核心不对称面 B**：`Rise → GU` 必须做几何投影、台阶带挤出与法线抬升 |
 
 **双向实测验证 `[C]`**：
-- 合成双向闭环 `MCOL → SBC → extractSbcMesh → MCOL → SBC`（[rise-to-gu.selftest.mjs](../../tools/mhgu/rise-to-gu.selftest.mjs) 断言 `[5]`）：面数、顶点数与三轴包围盒在 `1e-3` 容差内完全守恒；
+- 合成双向闭环 `MCOL → SBC → extractSbcMesh → MCOL → SBC`（[rise-to-gu.selftest.mjs](../mtf-gu/rise-to-gu.selftest.mjs) 断言 `[5]`）：面数、顶点数与三轴包围盒在 `1e-3` 容差内完全守恒；
 - 真实 Rise 地图样本实测（`m21_normal_base_ground00.mcol.13020` → `mcol2sbc` → `parseSbc` → `serializeSbc`）：自动分离出 `ground`（**2,013 面 / 1,372 顶点 / `grco` 36×54 / 199,740 B**）与 `wall`（**2,440 面 / 1,803 顶点 / `grco` 37×54 / 254,924 B**），`serializeSbc(parseSbc(buf))` 100% SHA-256 字节无损往返。
 
 ---
 
 ### 2.2 对称域 2：战斗判定与肉质（GU `BDD`/`HDE`/`HTS`/`dttune` ↔ Rise `.rcol.20` + `CLIP`）
 
-| 维度 | GU → Rise（[MHRS/tools/port/hits.mjs](../../../MHRS/tools/port/hits.mjs#L54-L90)） | Rise → GU（[MHGU/tools/mhgu/rise-to-gu.mjs](../../tools/mhgu/rise-to-gu.mjs)） | 对称性 / 断裂面结论 |
+| 维度 | GU → Rise（[re-rise/port/hits.mjs](../re-rise/port/hits.mjs)） | Rise → GU（[mtf-gu/rise-to-gu.mjs](../mtf-gu/rise-to-gu.mjs)） | 对称性 / 断裂面结论 |
 |---|---|---|---|
 | **球体 / 胶囊** | GU `type 0` → Rise `1`（球）；GU `type 1/2` → Rise `3`（胶囊） | Rise `sphere` → GU `BDD`/`HTS` `0`；Rise `capsule` → GU `1` | **严格几何同构**（局部偏移乘以尺度因子并按绑定旋转矩阵变换） |
 | **平底圆柱判定** | GU `type 6`（轴向平底圆柱）须映射为 Rise `shape_type=3 + _CustomShapeType=1`（若误用胶囊，紫毒姬毒雾体积虚增 `3.2×`） | Rise 圆柱踏地震动在 GU 可近似为根骨球体或使用 GU `type 4/6` 圆柱记录 | **核心不对称面 C**：胶囊与平底圆柱的体积差异在范围技（毒雾/震动）上必须显式区分 |
@@ -56,7 +56,7 @@
 
 - **隐藏的 60 fps 时间基准同构 `[C]`**：表面上 MHGU 渲染/逻辑为 `30 Hz` 而 World/Rise 为 `60 fps`，但 MHGU 怪物 `LMT` 每 30 Hz 游戏帧推进 **2 个 LMT 帧**（即等效 `60 fps`，`MHGU-Recomp-Training-Area/lib/motions.py:5-6` 与我方 `retarget-x.mjs` 实测完全一致）。这使得双向动作重定向无需非整数抽帧即可对齐时间轴。
 - **绑定空间差量 + 条件根运动继承 `[C]`**：
-  - `GU → Rise`（[MHRS/tools/port/retarget-x.mjs](../../../MHRS/tools/port/retarget-x.mjs#L14-L47)）：以宿主网格绑定姿态为基准应用 GU 骨骼世界差量 `D = dGU * inv(Rg)`，仅当 GU `bone 0xFF usage 4` 位移超过阈值（`rootMinTravel = 0.05 m`）时才替换宿主根位移，避免覆盖静态招式的 donor 站位；长短不一的骨骼链按**弧长重采样**。
+  - `GU → Rise`（[re-rise/port/retarget-x.mjs](../re-rise/port/retarget-x.mjs)）：以宿主网格绑定姿态为基准应用 GU 骨骼世界差量 `D = dGU * inv(Rg)`，仅当 GU `bone 0xFF usage 4` 位移超过阈值（`rootMinTravel = 0.05 m`）时才替换宿主根位移，避免覆盖静态招式的 donor 站位；长短不一的骨骼链按**弧长重采样**。
   - `World/Rise → GU`（`lib/motions.py:1-8`）：保留 donor `LMT` 槽位的头部、帧事件与根运动轨（除非显式 `!wroot`），用 `s14` 压缩四元数与 `type 4` 量化位移替换骨骼姿态轨，并通过重定时按比例拉伸根位移与帧事件区间。
   - **对称共性**：两个方向都证明——**“姿态做绑定空间差量、根运动做条件位移叠加、事件通道独立保真”**是跨骨骼重定向唯一稳定的数学范式。
 
@@ -85,7 +85,7 @@
 | 层次 | MHRS（RE Engine） | MHGU（MT Framework / Recomp） |
 |---|---|---|
 | **运行时注入** | REFramework Lua Hook（`sdk.hook` + `pcall` + 熔断器） | Forge ARM32 NRO Hook（`forge_hook_create` + 地址边界守卫） |
-| **离线执行验证** | Node.js 离线 Lua VM 模拟器（如 [gu_arena_camp_spiribird.selftest.mjs](../../../MHRS/tools/reframework/gu_arena_camp_spiribird.selftest.mjs) 53 项断言、各二名 `reach-gate` 负控） | Python + **Unicorn ARM32** CPU 模拟器（模拟 Forge 加载、ELF/NRO 重定位、伪造怪物/猎人内存并渲染 ImGui 输出做回归） |
+| **离线执行验证** | Node.js 离线 Lua VM 模拟器与静态钩子审计（如 [audit-lua-hooks.mjs](../re-rise/audit/audit-lua-hooks.mjs)、`gu_arena_camp_spiribird.selftest.mjs` 53 项断言、各二名 `reach-gate` 负控） | Python + **Unicorn ARM32** CPU 模拟器（模拟 Forge 加载、ELF/NRO 重定位、伪造怪物/猎人内存并渲染 ImGui 输出做回归） |
 | **共同工程真理** | **不要等打开真实游戏才抓指针空解引用与状态机死锁**——在离线 VM / CPU 模拟器里注入必败变异对照，能把 90% 的崩溃提前到 1 秒内拦截。 |
 
 ---
@@ -99,7 +99,7 @@
 
 ## 4. `GU → RS → GU` 真实地图闭环实测与三项 Capcom 原厂破译 `[C]`
 
-为量化双向格式转换究竟能做到多大程度“与原文件不变”，我们在 [rise-to-gu.mjs](../../tools/mhgu/rise-to-gu.mjs) 中实现了 `roundtrip-bench` 基准工具，对 **4 张真实 MHGU 地图（`m09` 斗技场、`m16` 禁足地、`m19` 熔岩岛、`m20` 极圈，共 16 份真实 `g00`/`w00` `SBC\xff`、7,944 面、23,832 条边）** 执行了完整的 `GU (SBC) → RS (MCOL) → GU (SBC)` 实测，并由此破译出三项 Capcom MT Framework 原厂规律：
+为量化双向格式转换究竟能做到多大程度“与原文件不变”，我们在 [rise-to-gu.mjs](../mtf-gu/rise-to-gu.mjs) 中实现了 `roundtrip-bench` 基准工具，对 **4 张真实 MHGU 地图（`m09` 斗技场、`m16` 禁足地、`m19` 熔岩岛、`m20` 极圈，共 16 份真实 `g00`/`w00` `SBC\xff`、7,944 面、23,832 条边）** 执行了完整的 `GU (SBC) → RS (MCOL) → GU (SBC)` 实测，并由此破译出三项 Capcom MT Framework 原厂规律：
 
 1. **`edge_flags`（`face +0x18` 三字节）精确四态与 `5.0 GU` 阈值（18,008 条实测边 0 例外）**：
    - `0` = 外边界（`2,598/2,598`）或跨属性边（`1,962/1,962`）；
@@ -128,11 +128,11 @@
 基于上述对称性分析，我们可以落地四项高杠杆工程能力（第 1 项已在本轮交付 `[C]`）：
 
 1. **补齐 `Rise → GU` 镜像工具（已交付 `[C]`）**：
-   - 在 [ctc-sbc.mjs](../../tools/mhgu/ctc-sbc.mjs) 新增 `computeSbcEdgeFlags()` 与 `buildSbcFromMesh()`，使我方 MIT 工具链同时具备 `SBC\xff` **解析 + 语义对比 + 无损往返 + 从零构造** 四大能力；
-   - 新增 [rise-to-gu.mjs](../../tools/mhgu/rise-to-gu.mjs) 与 [rise-to-gu.selftest.mjs](../../tools/mhgu/rise-to-gu.selftest.mjs)（`9/9 PASS`），提供 `MCOL ↔ SBC` 双向碰撞转换及 `BDD`/`HDE`/`HTS`/`dttune` 战斗数据镜像。
+   - 在 [ctc-sbc.mjs](../mtf-gu/ctc-sbc.mjs) 新增 `computeSbcEdgeFlags()` 与 `buildSbcFromMesh()`，使我方 MIT 工具链同时具备 `SBC\xff` **解析 + 语义对比 + 无损往返 + 从零构造** 四大能力；
+   - 新增 [rise-to-gu.mjs](../mtf-gu/rise-to-gu.mjs) 与 [rise-to-gu.selftest.mjs](../mtf-gu/rise-to-gu.selftest.mjs)（`9/9 PASS`），提供 `MCOL ↔ SBC` 双向碰撞转换及 `BDD`/`HDE`/`HTS`/`dttune` 战斗数据镜像。
 2. **用“逆变换”校验“正变换”（Dual-Engine Parity Oracle，建议下一阶段推进）**：
-   - 将我方 `MHRS/tools/stage/sbc2mcol.mjs` 产出的每一张 Stage v3 地图 `.mcol.13020` 反向喂给 `rise-to-gu.mjs`，自动比对与原始 GU `SBC\xff` 的面数守恒率、包围盒误差与法线朝向一致性——无需人工目测即可用数学闭合性捕捉转换器回归。
+   - 将我方 [re-rise/stage/sbc2mcol.mjs](../re-rise/stage/sbc2mcol.mjs) 产出的每一张 Stage v3 地图 `.mcol.13020` 反向喂给 [rise-to-gu.mjs](../mtf-gu/rise-to-gu.mjs)，自动比对与原始 GU `SBC\xff` 的面数守恒率、包围盒误差与法线朝向一致性——无需人工目测即可用数学闭合性捕捉转换器回归。
 3. **将 Unicorn ARM32 离线模拟引入我方 MHGU 补丁门禁（建议下一阶段推进）**：
-   - 借鉴 `Part-Pictogram` / `World-Gunlance` 的 `emutest*.py` 思路，为我方 [patch/1.4.0.pchtxt](../../patch/1.4.0.pchtxt)（道具箱 2992 格扩容 V7）与未来 NRO 补丁构建 Unicorn ARM32 离线测试，直接执行补丁后的 `0x198F04` / `0x199cb8` 逻辑验证边界与排序安全，大幅缩短 SUYU 实机回归周期。
+   - 借鉴 `Part-Pictogram` / `World-Gunlance` 的 `emutest*.py` 思路，为我方 `patch/1.4.0.pchtxt`（道具箱 2992 格扩容 V7）与未来 NRO 补丁构建 Unicorn ARM32 离线测试，直接执行补丁后的 `0x198F04` / `0x199cb8` 逻辑验证边界与排序安全，大幅缩短 SUYU 实机回归周期。
 4. **MHGU 1.4.0 运行时偏移双源交叉校验**：
    - 将 `Aboliax` 四仓中经实机验证的 `sQuest`/`sEnemy`/`sPlayer`/`sEquipBox`/`uUIHud`/怪物异常状态偏移，与我方 Wave 12 静态点亮索引（`96.04%` 字节覆盖）做独立交叉对账，把更多静态推断 `[B]` 推进为双源证实 `[C]`。

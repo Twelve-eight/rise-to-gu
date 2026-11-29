@@ -12,14 +12,14 @@
 //
 // USAGE
 //   node hits.mjs <port.json> <plan.tsv> <stage-dir> <out-dir> [options]
-//     port.json    G:/tmp/Port/<gu>/port.json               (gu, host, entity)
-//     plan.tsv     G:/tmp/Port/<gu>/mplan/plan.tsv          (REPLACE + NEW rows; parsed with plan-rows.mjs only)
-//     stage-dir    G:/tmp/NewEmMulti/wex32                  (the entity's newem-pak work dir: rt/natives/stm/...)
-//     out-dir      e.g. G:/tmp/Port/<gu>/hits               (everything this stage writes goes here)
+//     port.json    <work>/<gu>/port.json                    (gu, host, entity)
+//     plan.tsv     <work>/<gu>/mplan/plan.tsv               (REPLACE + NEW rows; parsed with plan-rows.mjs only)
+//     stage-dir    <work>/stage                             (the entity's work dir: rt/natives/stm/...)
+//     out-dir      e.g. <work>/<gu>/hits                    (everything this stage writes goes here)
 //   options (all optional; the defaults are what the pipeline uses)
 //     --atk <atk.tsv|dir> GU rows per motion (a directory is read as <dir>/atk.tsv). Default: $HITS_ATK_DIR,
 //                         then <port.json dir>/atk-all/atk.tsv, then atk/atk.tsv, then <out>/atk.tsv
-//     --gu-hit <json>     GU attackdata + hitsize dump (default G:/tmp/SA/hit/all/<gu>.json)
+//     --gu-hit <json>     GU attackdata + hitsize dump (default via GU_HIT_DIR/<gu>.json)
 //     --rcol <file>       entity attack collider (default <stage-dir>/rt/natives/stm/enemy/<em>/<sub>/
 //                         collision/<gu>_atk_colliders.rcol.20)
 //     --mesh <file>       host mesh for the bind rotations (default: `host.mesh` of the motions stage's
@@ -39,10 +39,10 @@
 //                                         appended slots (`motion.slots[]`: slot "b:s", gu "lmt#mi")
 //   <stage-dir>/rt/...                    the entity tree: motbank (bank -> list), the attack collider
 //   <port.json dir>/motions/cases/*.json  the host mesh path (bind world matrices, `mesh.mjs parseBones`)
-//   MHRS-private/kb/gu-mod-bones-all.tsv  GU joint id -> GU MOD bone index
-//   MHRS-private/port-<em>/bonemap-*.json `guToRise` (MOD bone index -> Rise bone name) and `scale`
-//   MHRS-private/rszmhrise.json           RSZ class layouts (rcol.mjs / rsz.mjs)
-//   G:/tmp/SA/re/attr/final/ALL.tsv       hand attribution; its `table` column names the arc a row came from
+//   GU_MOD_BONES_TSV                      GU joint id -> GU MOD bone index
+//   BONEMAP_DIR/bonemap-*.json            `guToRise` (MOD bone index -> Rise bone name) and `scale`
+//   RSZ_DUMP                              RSZ class layouts (rcol.mjs / rsz.mjs)
+//   ALL_HAND_TSV                          hand attribution; its `table` column names the arc a row came from
 //                                         (`variant:<arc>` = the table a row >= 1000 is read from, `variantarc:<arc>` =
 //                                         the table a row < 1000 is read from). Of its 3443 data rows `table` is
 //                                         `variant:<arc>` on 444, `variantarc:<arc>` on 59, a species name on 2905 and
@@ -54,7 +54,7 @@
 // CONVERSION RULES (brief "Rules of the conversion"; mapping.tsv decides every field it covers)
 //  1. One GU row -> one rcol attack, cloned from the T1 row the slot's track currently names, with
 //     `_BaseDamage` = dmg, `_DamageType` = the GU reaction lookup (`REACT`, transcribed from
-//     MHRS-private/kb/gu-rise-react-map.tsv; the ids that table leaves without a candidate keep the clone
+//     gu-rise-react-map.tsv; the ids that table leaves without a candidate keep the clone
 //     source's value and are listed - gate `react.coverage` fails on any other gap),
 //     `_BaseDebuffType/Value` = the ailment bits + ailv,
 //     `_BaseAttackElement` = the attr element bits; every field mapping.tsv leaves [U] keeps the clone source's
@@ -70,7 +70,7 @@
 //          output on purpose, that output is this stage's regression baseline (a world-vertical segment is not
 //          always the anchor bone's local Y, so the flat-cap variant is a separate change with its own A/B run);
 //       6 (owner-up cylinder)        -> `_CustomShapeType` 1 = the Rise cylinder (em024_00 g19, em092_00 g2/g5,
-//          em131_00 g2/g3 in MHRS-private/kb/rise-atk-shapes-all.tsv: shape_type 3 + custom 1, p0/p1 on local Y,
+//          em131_00 g2/g3 in rise-atk-shapes-all.tsv: shape_type 3 + custom 1, p0/p1 on local Y,
 //          radius in body[8]), i.e. the faithful mapping of GU's flat-bottom cylinder instead of a capsule whose
 //          two hemispherical caps overstate the volume by (1 + 4r/3L): 3.2x for 紫毒姬's poison disc (r 3.25 m,
 //          L 2 m). The axial scalars are the GU entry's +0x20 (endpoint 1) and +0x24 (endpoint 2): the item copy
@@ -78,7 +78,7 @@
 //          and the type-6 path reads exactly those two words (0x16f120/0x16f124) and scales them by the anchor
 //          joint matrix's Y column (0x16f1dc.., matrix +0x10/+0x14/+0x18). The dump's `p1` is that same entry vec3
 //          (+0x20..+0x2c), so A = p1[0] and B = p1[1] -- verified byte-for-byte against the raw hitsize files
-//          (G:/tmp/review/shape6/axis-check.mjs section 1). `--legacy-shape-offset` reads the pair one float later
+//          (shape6 axis-check section 1). `--legacy-shape-offset` reads the pair one float later
 //          (p1[1]/p1[2]) for A/B runs; it reproduces the 2026-11-01 review's table, not the conversion.
 //     Items with `cond != 0` are omitted for slots whose plan state path contains `TailCut`, kept otherwise.
 //  3. Windows. A GU row is live in GU motion frames [A, A+B) when the arm happens at motion start, but the arm
@@ -164,7 +164,7 @@
 //                         instance, only `userDataIndex` may shift by the number of added rows)
 //       rcol.rsz          `rsz.mjs parseRsz` parses the output as cleanly as the input (same issues/unsupported)
 //                         (this is the check.mjs A/B/C/E suite re-implemented with independent readers; its corpus
-//                          gate D is the separate G:/tmp/SD/RcolFormat769/gate-corpus.mjs run in HitsStage.md)
+//                          gate D is the separate rcol corpus check run in HitsStage)
 //       hash.convention   the group name hashes and shape joint hashes written for the new attacks are RE Engine
 //                         murmur3 over the UTF-16LE bytes (seed 0xFFFFFFFF), re-derived with clip-edit's murmur3 -
 //                         the convention the file's own vanilla groups/joints use (em005_00 17/17 and 55/55)
@@ -205,18 +205,16 @@ import { simulate as motsimSimulate } from "../newem/motsim.mjs";
 import { readRcol, writeRcol, RszWalker, readRecordFields } from "../vendor/rcol.mjs";
 import { addAttack, writeRcolGrow } from "../vendor/rcolgrow.mjs";
 
-const WS = "G:/omp works";
-// Directory of this file, for helper scripts (fsm-states.mjs). Built from the URL because the workspace path has a space.
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(new RegExp("^/"), "").replace(/%20/g, " "));
-const DUMP_PATH = `${WS}/MHRS-private/rszmhrise.json`;
+const DUMP_PATH = process.env.RSZ_DUMP || "";
 let DUMP = null; // parsed once in main()
-const MOD_BONES_TSV = `${WS}/MHRS-private/kb/gu-mod-bones-all.tsv`;
-const GU_HIT_DIR = "G:/tmp/SA/hit/all";
-// hand attribution of GU rows to actions (S-A): its `table` column names the arc a row came from (`species`,
+const MOD_BONES_TSV = process.env.GU_MOD_BONES_TSV || "";
+const GU_HIT_DIR = process.env.GU_HIT_DIR || "";
+// hand attribution of GU rows to actions: its `table` column names the arc a row came from (`species`,
 // `variant:<arc>`, `variantarc:<arc>`) - the data this tool reads a variant arc name from
-const ALL_HAND_TSV = "G:/tmp/SA/re/attr/final/ALL.tsv";
+const ALL_HAND_TSV = process.env.ALL_HAND_TSV || "";
 
-// GU reaction id -> `snow.hit.DamageType`, transcribed from MHRS-private/kb/gu-rise-react-map.tsv (`rise_type`
+// GU reaction id -> `snow.hit.DamageType`, transcribed from gu-rise-react-map.tsv (`rise_type`
 // column; the enum value is the one that table's own basis text states, e.g. "rise=KnockBack=2:81139").
 // 70 of its 75 rows carry a candidate, in 13 groups below (the comment names the table's `gu_name` family).
 const reactIds = (dt, ids) => ids.map((r) => [r, dt]);
@@ -249,7 +247,7 @@ const REACT_NO_CANDIDATE = new Set([11, 12, 24, 71]);
 const ELEMENTS = [[0x04, 1], [0x10, 3], [0x40, 2], [0x80, 4], [0x20, 5]];
 // `snow.hit.userdata.EmHitAttackShapeData._CustomShapeType` (rszmhrise.json class cbf6f554, original_type
 // snow.hit.CustomShapeType): 0 = the default shape (sphere / capsule, read as one or two points), 1 = cylinder.
-// 1 is what every cylinder in the corpus carries (MHRS-private/kb/rise-atk-shapes-all.tsv, shape_type 3 +
+// 1 is what every cylinder in the corpus carries (rise-atk-shapes-all.tsv, shape_type 3 +
 // custom_shape_type 1: em024_00 g19 デスサイクロン, em092_00 g2 シリンダー / g5 百貫落とし岩, em131_00 g2/g3).
 const CUSTOM_SHAPE_CYLINDER = 1;
 
@@ -529,18 +527,20 @@ function loadModBones(gu) {
   return map;
 }
 
-/** bonemap: port-<em>/bonemap-<em>.json, then port-variants/bonemap-<gu>.json, then any MHRS-private/*\/bonemap-<gu>.json. */
+/** bonemap lookup under BONEMAP_DIR (port-<em>/bonemap-<em>.json or port-variants/bonemap-<gu>.json). */
 function findBonemap(gu) {
-  const base = `${WS}/MHRS-private`;
+  const base = process.env.BONEMAP_DIR || ".";
   const short = gu.slice(0, 5);
-  for (const c of [`${base}/port-${short}/bonemap-${gu}.json`, `${base}/port-${short}/bonemap-${short}.json`, `${base}/port-variants/bonemap-${gu}.json`]) {
+  for (const c of [`${base}/port-${short}/bonemap-${gu}.json`, `${base}/port-${short}/bonemap-${short}.json`, `${base}/port-variants/bonemap-${gu}.json`, `${base}/bonemap-${gu}.json`]) {
     if (fs.existsSync(c)) return c;
   }
-  for (const d of fs.readdirSync(base)) {
-    const p = `${base}/${d}/bonemap-${gu}.json`;
-    if (fs.existsSync(p)) return p;
+  if (fs.existsSync(base)) {
+    for (const d of fs.readdirSync(base)) {
+      const p = `${base}/${d}/bonemap-${gu}.json`;
+      if (fs.existsSync(p)) return p;
+    }
   }
-  throw new Error(`no bonemap-${gu}.json under ${base}`);
+  throw new Error(`no bonemap-${gu}.json under ${base} (set BONEMAP_DIR)`);
 }
 
 // ---------------------------------------------------------------------------
@@ -714,7 +714,7 @@ function collectSlots(planRows, gu, nsSlots) {
  *  +0x20 and +0x24 (0x16de2c / 0x16de34) into the builder's +0x20 / +0x24, and the type-6 path multiplies exactly
  *  those two words by the anchor matrix's Y column (0x16f120 / 0x16f124 -> 0x16f1dc.. and 0x16f2a4..). The dump's
  *  `p1` is that same entry vec3 (+0x20..+0x2c, proven item by item against the raw hitsize files by
- *  G:/tmp/review/shape6/axis-check.mjs), so the pair is p1[0] / p1[1]. `legacy` reads one float later
+ *  shape6 axis-check), so the pair is p1[0] / p1[1]. `legacy` reads one float later
  *  (p1[1] / p1[2] = entry +0x24/+0x28, the pairing of the 2026-11-01 review table) and exists only for A/B runs. */
 function axialPair(it, legacy) {
   const p1 = it.p1 ?? [];
@@ -1797,7 +1797,7 @@ async function main() {
 }
 
 // The stage is a CLI, but the row resolver is unit-tested from a fixture directory (neg-cases in
-// G:/tmp/ds/HitsVariantTable): importing this module must not run the pipeline, and only a direct run does.
+// HitsVariantTable: importing this module must not run the pipeline, and only a direct run does.
 export { loadArcTables, loadVariantArcTables, variantArcCandidates, lowVariantArcRows, loadGuHit, guAttackRow };
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e) => {

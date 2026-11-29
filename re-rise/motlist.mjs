@@ -10,8 +10,9 @@
 //
 // Format: docs/formats/mesh-motion.md sec. P7 (motlist), sec. P8 (motbank) and sec. P6
 // (the .mot header that a motlist embeds). The table/string arithmetic below was
-// re-checked against MHRS-private/mesh-motion-probe/logs/slices/r7-motlist.txt and
-// logs/motbank-dump.txt while this file was written. License: GPL-3.0-or-later.
+// re-checked against motlist v528 format probe slices and
+// logs/motbank-dump.txt while this file was written.
+// SPDX-License-Identifier: MIT
 //
 // Layout, little-endian throughout. All u64 fields are file offsets and stay below 2^53
 // in the samples, so they are emitted as JSON numbers.

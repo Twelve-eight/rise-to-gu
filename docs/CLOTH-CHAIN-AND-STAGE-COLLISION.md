@@ -1,6 +1,6 @@
 # MHGU `rCnsTinyChain` (`CTC\0`) 与 `rCollision` (`SBC\xff`) 容器格式规范（2026-11-28）
 
-本文基于 Monster Hunter Generations Ultimate（Switch v1.4.0，Build ID `FB08F1D20FD1204FE7070672777F869B`）的 `main.140.flat.bin` ARM32 反汇编与 RomFS `.arc` 容器实测整理，配套洁净室 MIT 解析/序列化工具为 [ctc-sbc.mjs](../../tools/mhgu/ctc-sbc.mjs) 与自测 [ctc-sbc.selftest.mjs](../../tools/mhgu/ctc-sbc.selftest.mjs)。
+本文基于 Monster Hunter Generations Ultimate（Switch v1.4.0，Build ID `FB08F1D20FD1204FE7070672777F869B`）的 `main.140.flat.bin` ARM32 反汇编与 RomFS `.arc` 容器实测整理，配套洁净室 MIT 解析/序列化工具为 [ctc-sbc.mjs](../mtf-gu/ctc-sbc.mjs) 与自测 [ctc-sbc.selftest.mjs](../mtf-gu/ctc-sbc.selftest.mjs)。
 
 证据分级：`[C]` 一手机器码或全集实测；`[B]` 基于多样本归纳。
 
@@ -106,7 +106,7 @@ RomFS 全集分布 `[C]`：
 
 ## 4. `SBC\xff` 从零构造与 Rise `.mcol.13020` 双向转换规范 `[C]`
 
-> **许可与鸣谢**：本节从零构造规则（凹凸边标志 `edge_flags`、`grco` 内存提示公式、攀爬墙竖直投影与顶部翻越台阶带、可行走树枝法线抬升）及配套洁净室 MIT 实现（[ctc-sbc.mjs](../../tools/mhgu/ctc-sbc.mjs) `buildSbcFromMesh` / `computeSbcEdgeFlags` 与 [rise-to-gu.mjs](../../tools/mhgu/rise-to-gu.mjs)）参考了 **Aboliax** 公有领域项目 **`MHGU-Recomp-Training-Area`**（<https://github.com/Aboliax/MHGU-Recomp-Training-Area>，License: The Unlicense）的公开研究与设计思路，特此鸣谢。完整双引擎对称性分析见 [CROSS-ENGINE-SYMMETRY-MTF-RE-20261129.md](CROSS-ENGINE-SYMMETRY-MTF-RE-20261129.md)。
+> **许可与鸣谢**：本节从零构造规则（凹凸边标志 `edge_flags`、`grco` 内存提示公式、攀爬墙竖直投影与顶部翻越台阶带、可行走树枝法线抬升）及配套洁净室 MIT 实现（[ctc-sbc.mjs](../mtf-gu/ctc-sbc.mjs) `buildSbcFromMesh` / `computeSbcEdgeFlags` 与 [rise-to-gu.mjs](../mtf-gu/rise-to-gu.mjs)）参考了 **Aboliax** 公有领域项目 **`MHGU-Recomp-Training-Area`**（<https://github.com/Aboliax/MHGU-Recomp-Training-Area>，License: The Unlicense）的公开研究与设计思路，特此鸣谢。完整双引擎对称性分析见 [CROSS-ENGINE-SYMMETRY-MTF-RE.md](CROSS-ENGINE-SYMMETRY-MTF-RE.md)。
 
 1. **单组 / 多组构造不变式**：`topType = 0`（每 4 组打包 1 个 112 B 4-lane `BVHC` 节点）、`groupType = 2`（每条 10 B `Primitive` 对应 1 条 28 B `subBox`，联合 AABB 外扩 `[1, 1, 1]` GU，配 2D XZ `grco` 平面网格 `indexType = 1`）。
 2. **`allocHint` 通用缓冲公式**：`allocHint = sum(8 × gridX × gridZ + idxStride × indexCount) + topBvhc.boxCount × topBvhc.boxStride`（单组 `+0x70 = 112 B`，5 组 `+224 B`）。

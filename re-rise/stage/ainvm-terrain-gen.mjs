@@ -19,8 +19,7 @@
 //   4. writes the file with the header name/version of the family (em 12,
 //      emzako 17, ot 12) and 16-byte aligned blocks.
 //
-// Geometry -> field rules (all verified against the 46-sample corpus; see the report
-// G:/tmp/SA/build/MapWP7Nav/REPORT.md):
+// Geometry -> field rules (verified against the 46-sample corpus):
 //   tri edge flag byte: boundary (no in-file neighbour) 0x19, walkable 0x18;
 //   tri edge f32: boundary len^2, walkable (len + margin)^2 (single-precision chain);
 //   poly edge byte bit0: 1 = free edge, 0 = shared edge;
@@ -35,12 +34,12 @@
 //        [--donor-em <file>] [--donor-emzako <file>] [--donor-ot <file>]
 //        [--slope <deg=50>] [--water <y=-1e9>] [--margin <m=0.6>] [--eps <m=1e-4>]
 //        [--stats <out.json>] [--selftest]
-//   --selftest builds a small synthetic terrain in G:/tmp/, generates its navmeshes,
+//   --selftest builds a small synthetic terrain in <tmpdir>, generates its navmeshes,
 //   re-parses them and asserts the known-bad variants fail (a non-manifold mesh must be
 //   rejected by the generator, and a mesh with no walkable triangle must be rejected).
-import fs from "fs";
-import path from "path";
-import crypto from "crypto";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
 
 const u32 = v => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0, 0); return b; };
 const f32b = v => { const b = Buffer.alloc(4); b.writeFloatLE(v, 0); return b; };
@@ -516,7 +515,9 @@ function tinyObj() {
 if (process.argv[1] && process.argv[1].endsWith("ainvm-terrain-gen.mjs")) {
   const o = parseArgs(process.argv);
   if (o.selftest) {
-    const dir = "G:/tmp/SA/build/MapWP7Nav/selftest";
+    const os = await import("node:os");
+    const pathMod = await import("node:path");
+    const dir = pathMod.join(os.tmpdir(), `ainvm-terrain-selftest-${process.pid}`);
     fs.mkdirSync(dir, { recursive: true });
     const objPath = dir + "/tiny.obj";
     fs.writeFileSync(objPath, tinyObj());
@@ -524,9 +525,9 @@ if (process.argv[1] && process.argv[1].endsWith("ainvm-terrain-gen.mjs")) {
     fs.writeFileSync(dir + "/nonmanifold.obj", tinyObj() + "f 1 2 6\nf 1 2 7\nf 1 2 8\n");
     // known-bad 2: nothing walkable (all faces vertical)
     fs.writeFileSync(dir + "/vertical.obj", "v 0 0 0\nv 0 10 0\nv 10 0 0\nf 1 2 3\n");
-    const base = { outDir: dir, stem: "st", donorDir: "G:/tmp/SE/AinvmRE/samples/natives/stm/stage/m21/other/aimap" };
+    const base = { outDir: dir, stem: "st", donorDir: o.donorDir || process.env.DONOR_AIMAP_DIR || "" };
     const stats = generate({ ...base, obj: objPath });
-    const parse = (await import("file:///G:/omp%20works/MHRS/tools/stage/ainvm.mjs")).parse;
+    const parse = (await import("./ainvm.mjs")).parse;
     let ok = true;
     for (const out of stats.outputs) {
       const m = parse(fs.readFileSync(out.file));

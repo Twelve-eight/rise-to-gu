@@ -53,16 +53,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-const TOOLS = "G:/omp works/MHRS/tools";
-const ce = await import(pathToFileURL(path.join(TOOLS, "clip-edit.mjs")).href);
-const { parseMotlist } = await import(pathToFileURL(path.join(TOOLS, "motlist.mjs")).href);
+import * as ce from "../clip-edit.mjs";
+import { parseMotlist } from "../motlist.mjs";
 // The two loader-side corrections a block copy owes (2026-11-09). Without them a copied word that holds exactly the
 // donor's one-past-end marker keeps pointing into the donor file, and a copied trailing table can keep the donor's
 // absolute `tbl+16`; `newstate.mjs` performs both after its own append, so the graft must too.
-const { loaderSites, rebaseCopiedSpan } = await import(pathToFileURL(path.join(TOOLS, "motwrite.mjs")).href);
-const { fixCopiedTrailingSelfPtr } = await import(pathToFileURL(path.join(TOOLS, "clip-track-add.mjs")).href);
+import { loaderSites, rebaseCopiedSpan } from "../motwrite.mjs";
+import { fixCopiedTrailingSelfPtr } from "../clip-track-add.mjs";
 
 const REC = 72;                                 // tail-table record size
 const COUNT_OFF = 0x17;                         // rec+0x17 = CLIP-struct count (u8)

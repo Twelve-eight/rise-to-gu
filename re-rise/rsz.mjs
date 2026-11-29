@@ -16,7 +16,7 @@
 // Format: docs/formats/reflection-rsz.md sec. 2.3-2.8, which cites the MIT 010
 // template RE_RSZ.bt. This file is own code: only format facts were taken from
 // that documentation, no third-party source was copied, and the type dump stays
-// in MHRS-private/ (game-derived data, never committed here).
+// in an external RSZ dump JSON (game-derived data, never committed here).
 //
 // Rules implemented (spec section in brackets):
 //   - RSZ header is 48 B: magic/version/objectCount/instanceCount/userdataCount/
@@ -49,11 +49,11 @@
 //   - An instance whose index appears in the userdata table has NO inline field data:
 //     its values live in the referenced userdata blob. It is emitted with
 //     `inlineData: false`, empty fields, and consumes no bytes in the stream. That
-//     rule comes from the independent walker MHRS-private/rsz-probe/walk3.mjs, with
+//     rule comes from independent RSZ layout verification, with
 //     which 11 of the 12 samples end exactly at EOF.
 //
 // Alignment origin: absolute file position. Evidence: headerStart + dataOffset is
-// a multiple of 16 in all 12 samples of MHRS-private/rsz-probe/scan-result.json;
+// a multiple of 16 in all 12 sampled RSZ containers;
 // because the data region itself starts 16-aligned, aligning absolute positions
 // and aligning positions relative to dataOffset are the same function, so the
 // only rejected reading is "align relative to the header start".
@@ -213,7 +213,7 @@ const LAYOUT_FIXES = new Map([
   // dump describes (0x81f9bab9, 232 B) inserts the `_subTypeExitThinkData` array count BEFORE `_tuneExData`, so the dump
   // layout over-consumes 4 bytes on an old file and every later instance is read 4 B late: 68/68 base enemy prefabs then
   // die in via.Prefab on a bogus string count (6684790 = "v\0f\0"), while all 79 patch copies parse clean and none of
-  // them carries this crc (independent census: G:/tmp/slices/prefab-drift-check/REPORT.md).
+  // them carries this crc (verified by independent prefab census).
   [0x6dbc9d5f, { crc: 0xc5b54f2d, remove: ["_subTypeExitThinkData"] }],
 ]);
 const FIXED_CLASS = new WeakMap();
@@ -1223,7 +1223,7 @@ export function parseRsz(u8, dump, options = {}) {
   const userdata = readUserdataTable(ctx, header);
   // An instance listed in the userdata table keeps its field data in the userdata blob
   // (a separate .user file), so it contributes no bytes to the inline stream. Verified
-  // by the independent walker in MHRS-private/rsz-probe/walk3.mjs: with this rule 11 of
+  // by independent RSZ layout verification: with this rule 11 of
   // the 12 samples end exactly at EOF.
   const userdataOwned = new Set();
   for (const entry of userdata.entries) userdataOwned.add(entry.instanceId);

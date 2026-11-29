@@ -14,9 +14,10 @@
 //              stance_param 1 phase     -> fsm-semantic-check exit 1 (forbidden / non-ground stance)
 //              truncated serialised FSM -> rejected by the readers or by the gate (never exit 0)
 //
-// Input is the repository baseline FSM (pinned SHA-256); nothing is read from G:/tmp or the retail install.
-// Usage: node MHRS/tools/bhvt-clean-chain-selftest.mjs
+// Input is supplied via FSM_INPUT / RSZ_DUMP env vars; nothing is read from hardcoded install paths.
+// Usage: RSZ_DUMP=... FSM_INPUT=... node re-rise/bhvt-clean-chain-selftest.mjs
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -24,8 +25,8 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)).replace(/\\/g, "/");
 const WS = path.resolve(HERE, "../..").replace(/\\/g, "/");
-const DUMP = `${WS}/MHRS-private/rszmhrise.json`;
-const INPUT = `${WS}/MHRS-private/deploy-sets/em001-dreadqueen/baseline/tree/natives/stm/enemy/em001/common/motion_fsm/em001.motfsm2.43`;
+const DUMP = process.env.RSZ_DUMP || "";
+const INPUT = process.env.FSM_INPUT || "";
 // Re-pin this after a deliberate baseline regeneration; the value is printed on mismatch.
 const INPUT_SHA = "7b5f5d97ea6da2c2220f0f4e73aa7c62cd682753f4b73a3c1ff9796d648bb8c3";
 const GATE = `${HERE}/fsm-semantic-check.mjs`;
@@ -53,7 +54,7 @@ const base = parseBhvt(input);
 const baseCheck = checkTree(base.nodes);
 ck(baseCheck.reachable === base.nodes.length, `input tree fully reachable (${baseCheck.reachable}/${base.nodes.length})`);
 
-const TMP = fs.mkdtempSync(path.join("G:/tmp", "bhvt-clean-chain-selftest-"));  // never C:, per the workspace rule
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bhvt-clean-chain-selftest-"));
 const gateOn = (file, extra = []) => {
   const r = spawnSync(process.execPath, [GATE, file, "--subtree", `Attack/${NEW_NAME}`, "--json", ...extra], { encoding: "utf8", maxBuffer: 16 << 20 });
   let parsed = null;

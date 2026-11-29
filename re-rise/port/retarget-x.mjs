@@ -1,11 +1,11 @@
 // retarget-x.mjs - cross-skeleton MHGU LMT motion -> Rise motlist slot retargeting.
 //
-// Generalises G:/tmp/OpusMotMerge00/retarget4.mjs (GU em001 -> Rise em001, same skeleton) to a host with a
-// different skeleton: a new-entity port whose mesh was rebuilt with MHRS/tools/gu2mesh.mjs on a Rise host
+// Generalises same-skeleton motion retargeting to a host with a
+// different skeleton: a custom entity whose mesh was rebuilt with gu2mesh.mjs on a Rise host
 // skeleton (e.g. GU em005_00 Gravios on the Rise em004_00 Basarios skeleton, GU em043_00 Deviljho on em100_00).
 //
-// Method (spec: G:/tmp/XRet/RetargetX.md "Method"):
-//  1. Bone correspondence is the look bonemap (MHRS-private/port-<gu>/bonemap-<gu>.json, the same file
+// Method:
+//  1. Bone correspondence is the look bonemap (`bonemap-<gu>.json`, the same file
 //     gu2mesh.mjs consumes): `guToRise[g]` = Rise bone name for GU bone g.
 //  2. Per-bone rest frames Rg = alignRot(guDir(g), riseDir(g)) are gu2mesh's own G_k.R (mesh rebind frame,
 //     gu2mesh.mjs:263-333): GU rest direction (bone -> first child; parent -> bone for leaves) rotated onto the
@@ -110,7 +110,7 @@
 //   statistic the GU reference already used. A list whose clips
 //   stand at two levels is the case that breaks the median: em012_00_04 has 33 wall/climb clips at ~17.8 m against 4
 //   ground clips at ~0.26 m, the median landed on the WALL (17.799/15.946 against a 0.278 bind) and the body-plant
-//   solve lifted five appended ground clips by 14.3-16.7 m (G:/tmp/x1/reports/ScaleAnomaly.md A1; the same 17.799
+//   solve lifted five appended ground clips by 14.3-16.7 m (ScaleAnomaly A1; the same 17.799
 //   plane had already lifted the motions stage's ground REPLACE slots 4:1/4:13/4:15). For a unimodal list this is a
 //   sub-centimetre change. The old median is still reported per pair (`hostFootPlane.median`) next to the plane
 //   (`hostFootPlane.groundRef`), and `MHRS/tools/port/plane-compare.mjs` prints both statistics plus the sorted minima
@@ -123,8 +123,8 @@
 // 2026-11-10 (SeamRampFootLift, OPT-IN, default OFF): the seam-ramp feasibility test was one-sided. `trial()`
 //   measured only `below = groundHost - footY` (a planted foot UNDER its plane), so a ramp that LIFTS the body -
 //   and every planted foot with it - produced `excess <= 0`, `full.w === 0`, no bisection, and the FULL ramp
-//   shipped: G:/tmp/x1/case-3-3.json ended at seam 0 / footDeviation 1.6016 m and
-//   G:/tmp/AuthorDashBite/case-dashbitemid-214.json at 0 / 1.6672 m. Case option `seamRampFootLift` (per pair or
+//   shipped: case-3-3.json ended at seam 0 / footDeviation 1.6016 m and
+//   case-dashbitemid-214.json at 0 / 1.6672 m. Case option `seamRampFootLift` (per pair or
 //   per case) adds the mirror quantity `above = footY - groundHost` on the SAME planted frames (`isFootContact`)
 //   and compares it in `worse()` against the same 0.05 m floor, so the ramp may lift a planted foot no further than
 //   it already stood without the ramp. It is opt-in because the shipped corpora of other ports were retargeted
@@ -174,7 +174,7 @@
 //
 // Usage:
 //   node retarget-x.mjs --case <case.json> [--out <dir>] [--scan]
-//   --scan  write G:/tmp/XRet/scan-<case name>.json: the host slot table (frames, Root T key counts, root
+//   --scan  write <tmpdir>/XRet/scan-<case name>.json: the host slot table (frames, Root T key counts, root
 //           travel, Cog/foot height ranges) and, for case `scanLmts`, every GU motion (frames, usage-4 travel,
 //           Cog/foot ranges, jaw, loop frame). Writes no motlist.
 //   --foot-scan <motlist>  MASK-FREE ground clearance of every slot of an installed list (see the block after
@@ -188,24 +188,222 @@
 // Run from anywhere; all paths come from the case file.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
-const W = 'G:/omp works/';
-const imp = p => import(pathToFileURL(path.isAbsolute(p) ? p : W + p).href);
-const MW = await imp('MHRS/tools/motwrite.mjs');
+import * as MW from '../motwrite.mjs';
+import { parseMotlist } from '../motlist.mjs';
+import { hostInfo, buildMesh } from '../gu2mesh.mjs';
+import { parseBones } from '../mesh.mjs';
+import { nameHash } from '../mdf2.mjs';
+import { readArc, inflateEntry } from '../../mtf-gu/arc.mjs';
+import { readMod, vertexPosition } from '../../mtf-gu/mod.mjs';
+import { readLmt, trackKeys } from '../../mtf-gu/lmt.mjs';
+import { slotVerdict, notMeasuredFeet, NOT_MEASURED } from './slot-verdict.mjs';
+
 const { parseMotlistModel, parseMot, writeMot, decodeBlock, encodeRotation, encodeF32x3, boneList } = MW;
-const { parseMotlist } = await imp('MHRS/tools/motlist.mjs');
-const { hostInfo, buildMesh } = await imp('MHRS/tools/gu2mesh.mjs');
-const { parseBones } = await imp('MHRS/tools/mesh.mjs');
-const { nameHash } = await imp('MHRS/tools/mdf2.mjs');
-const { readArc, inflateEntry } = await imp('MHGU/tools/mhgu/arc.mjs');
-const { readMod, vertexPosition } = await imp('MHGU/tools/mhgu/mod.mjs');
-const { readLmt, trackKeys } = await imp('MHGU/tools/mhgu/lmt.mjs');
-const { slotVerdict, notMeasuredFeet, NOT_MEASURED } = await imp('MHRS/tools/port/slot-verdict.mjs');
+
+// ---- quaternion / vector math ([x,y,z,w] Hamilton, column-vector convention) ----------------
+export const qmul = (a, b) => [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0], a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+export const qinv = q => [-q[0], -q[1], -q[2], q[3]];
+export const qnorm = q => { const l = Math.hypot(...q) || 1; return q.map(x => x / l); };
+export const qrot = (q, v) => qmul(qmul(q, [...v, 0]), qinv(q)).slice(0, 3);
+export const qang = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3]))) * 180 / Math.PI;
+export function slerp(a, b, t) {
+  let d = a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3]; let bb = b;
+  if (d < 0) { bb = b.map(x => -x); d = -d; }
+  if (d > 0.9995) return qnorm(a.map((x, i) => x + (bb[i] - x) * t));
+  const th = Math.acos(Math.min(1, d)), s = Math.sin(th);
+  return a.map((x, i) => (Math.sin((1 - t) * th) * x + Math.sin(t * th) * bb[i]) / s);
+}
+export const lerp = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+export const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const len3 = a => Math.hypot(a[0], a[1], a[2]);
+export const unit3 = a => { const l = len3(a) || 1; return a.map(x => x / l); };
+
+/**
+ * Integrate per-frame local root displacement deltas into world space under a code-driven yaw curve.
+ * Modes: 'local-step' (default), 'local-midpoint', 'world-unrotated'.
+ */
+export function integrateRootYaw(root, codeRootQ, translationScale = 0.01, yawIntMode = 'local-step') {
+  if (!['local-step', 'local-midpoint', 'world-unrotated'].includes(yawIntMode)) {
+    throw new Error(`unknown rootYawIntegrate ${JSON.stringify(yawIntMode)}`);
+  }
+  const worldRoot = [[0, 0, 0]];
+  for (let f = 1; f < root.length; f += 1) {
+    const prev = root[f - 1] ?? [0, 0, 0], cur = root[f] ?? prev;
+    const dr = [0, 1, 2].map(c => (cur[c] - prev[c]) * translationScale);
+    let wdr;
+    if (yawIntMode === 'world-unrotated') {
+      wdr = dr;
+    } else if (yawIntMode === 'local-midpoint') {
+      wdr = qrot(slerp(codeRootQ[f - 1], codeRootQ[f], 0.5), dr);
+    } else {
+      wdr = qrot(codeRootQ[f], dr);
+    }
+    const p = worldRoot[f - 1];
+    worldRoot.push([p[0] + wdr[0], p[1] + wdr[1], p[2] + wdr[2]]);
+  }
+  return worldRoot;
+}
+
+/**
+ * Bone-length-preserving 3D FK Tail Floor Clamp solver (pure reusable core).
+ * Gently lifts local pitch along a parent-child tail chain so every bone stays >= Root.y + minBoneY (+ tipExtraY),
+ * preserving exact segment lengths and temporal C1 smoothness via Gaussian smoothing of local rotation deltas.
+ */
+export function applyTailFloorClamp({
+  origQ,
+  origP,
+  parentWorldQ,
+  rootWorldP,
+  cogWorldQ = null,
+  hostFrames,
+  minBoneY = 0.95,
+  tipExtraY = 0,
+  smoothFrames = 5,
+  weights = null,
+}) {
+  const nB = origQ.length;
+  const axisAngleQ = (ax, rad) => {
+    const h = rad * 0.5, s = Math.sin(h);
+    return qnorm([ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(h)]);
+  };
+  const quatToRotVec = (q) => {
+    const qq = q[3] < 0 ? q.map(x => -x) : q;
+    const vLen = Math.hypot(qq[0], qq[1], qq[2]);
+    if (vLen < 1e-9) return [0, 0, 0];
+    const ang = 2 * Math.atan2(vLen, Math.min(1, Math.max(-1, qq[3])));
+    const sc = ang / vLen;
+    return [qq[0] * sc, qq[1] * sc, qq[2] * sc];
+  };
+  const rotVecToQuat = (rv) => {
+    const ang = Math.hypot(rv[0], rv[1], rv[2]);
+    if (ang < 1e-9) return [0, 0, 0, 1];
+    return axisAngleQ([rv[0] / ang, rv[1] / ang, rv[2] / ang], ang);
+  };
+  const defaultWeights = Array.from({ length: nB - 1 }, (_, j) => 1.0 - 0.35 * (j / Math.max(1, nB - 2)));
+  const jWeights = (Array.isArray(weights) && weights.length >= nB - 1) ? weights : defaultWeights;
+
+  const origLocQ = Array.from({ length: nB }, (_, i) => Array.from({ length: hostFrames + 1 }, (_, f) => {
+    const pq = i === 0 ? parentWorldQ[f] : origQ[i - 1][f];
+    return qnorm(qmul(qinv(pq), origQ[i][f]));
+  }));
+  const T = Array.from({ length: nB }, () => null);
+  for (let i = 1; i < nB; i += 1) {
+    T[i] = [];
+    for (let f = 0; f <= hostFrames; f += 1) T[i].push(qrot(qinv(origQ[i - 1][f]), sub3(origP[i][f], origP[i - 1][f])));
+  }
+  const fkFromLocals = (locArr) => {
+    const Q = Array.from({ length: nB }, () => new Array(hostFrames + 1));
+    const P = Array.from({ length: nB }, () => new Array(hostFrames + 1));
+    for (let f = 0; f <= hostFrames; f += 1) {
+      Q[0][f] = qnorm(qmul(parentWorldQ[f], locArr[0][f]));
+      P[0][f] = origP[0][f].slice();
+      for (let i = 1; i < nB; i += 1) {
+        Q[i][f] = qnorm(qmul(Q[i - 1][f], locArr[i][f]));
+        const o = qrot(Q[i - 1][f], T[i][f]);
+        P[i][f] = [P[i - 1][f][0] + o[0], P[i - 1][f][1] + o[1], P[i - 1][f][2] + o[2]];
+      }
+    }
+    return { Q, P };
+  };
+  const floorForBone = (f, k) => {
+    const baseY = Math.min(rootWorldP[0][1], rootWorldP[f][1]);
+    const frac = nB > 2 ? Math.max(0, (k - 1) / (nB - 2)) : 1;
+    return baseY + minBoneY + tipExtraY * frac * frac;
+  };
+  const solveFrame = (Q, P, f, maxIter = 48) => {
+    let modifiedFrame = false;
+    const cogRightRaw = cogWorldQ ? qrot(cogWorldQ[f], [1, 0, 0]) : [1, 0, 0];
+    const crLen = Math.hypot(cogRightRaw[0], cogRightRaw[2]);
+    const fallbackAxis = crLen > 1e-4 ? [cogRightRaw[0] / crLen, 0, cogRightRaw[2] / crLen] : [1, 0, 0];
+    for (let it = 0; it < maxIter; it += 1) {
+      let worstK = -1, worstDef = 0;
+      for (let k = 1; k < nB; k += 1) {
+        const def = floorForBone(f, k) - P[k][f][1];
+        if (def > worstDef) { worstDef = def; worstK = k; }
+      }
+      if (worstK < 0 || worstDef <= 1e-4) break;
+      modifiedFrame = true;
+      const axes = [], sens = [], wts = [];
+      let sumWS = 0, sumW = 0;
+      for (let j = 0; j < worstK; j += 1) {
+        const rv = sub3(P[worstK][f], P[j][f]);
+        const horiz = Math.hypot(rv[0], rv[2]);
+        const ax = horiz > 0.08 ? unit3(cross3(rv, [0, 1, 0])) : fallbackAxis;
+        const dYdT = cross3(ax, rv)[1];
+        const w = (jWeights[j] ?? 1.0) * Math.max(0.20, horiz);
+        axes.push(ax); sens.push(dYdT); wts.push(w);
+        sumWS += w * Math.max(0, dYdT);
+        sumW += w;
+      }
+      for (let j = 0; j < worstK; j += 1) {
+        const dTheta = sumWS > 0.05
+          ? Math.min(0.22, (worstDef * 0.85 * wts[j]) / sumWS)
+          : Math.min(0.18, 0.12 * (wts[j] / Math.max(1e-6, sumW)) * worstK);
+        if (!(dTheta > 1e-6)) continue;
+        const qd = axisAngleQ(axes[j], dTheta);
+        for (let m = j; m < nB; m += 1) Q[m][f] = qnorm(qmul(qd, Q[m][f]));
+        for (let m = j + 1; m < nB; m += 1) {
+          const o = qrot(Q[m - 1][f], T[m][f]);
+          P[m][f] = [P[m - 1][f][0] + o[0], P[m - 1][f][1] + o[1], P[m - 1][f][2] + o[2]];
+        }
+      }
+    }
+    return modifiedFrame;
+  };
+
+  let minBeforeY = Infinity;
+  for (let f = 0; f <= hostFrames; f += 1) {
+    const ry = Math.min(rootWorldP[0][1], rootWorldP[f][1]);
+    for (let k = 0; k < nB; k += 1) minBeforeY = Math.min(minBeforeY, origP[k][f][1] - ry);
+  }
+  const Q1 = origQ.map(a => a.map(q => q.slice()));
+  const P1 = origP.map(a => a.map(p => p.slice()));
+  let clampedFrames = 0;
+  for (let f = 0; f <= hostFrames; f += 1) {
+    if (solveFrame(Q1, P1, f, 48)) clampedFrames += 1;
+  }
+  let Qfinal = Q1, Pfinal = P1;
+  if (clampedFrames > 0 && smoothFrames > 0 && hostFrames >= 2) {
+    const locSolved = Array.from({ length: nB }, (_, i) => Array.from({ length: hostFrames + 1 }, (_, f) => {
+      const pq = i === 0 ? parentWorldQ[f] : Q1[i - 1][f];
+      return qnorm(qmul(qinv(pq), Q1[i][f]));
+    }));
+    const sigma = Math.max(1, smoothFrames * 0.55);
+    const kernel = [];
+    for (let d = -smoothFrames; d <= smoothFrames; d += 1) kernel.push(Math.exp(-(d * d) / (2 * sigma * sigma)));
+    const locSmooth = Array.from({ length: nB }, (_, i) => {
+      if (i === nB - 1) return locSolved[i].map(q => q.slice());
+      const rvs = Array.from({ length: hostFrames + 1 }, (_, f) => quatToRotVec(qnorm(qmul(qinv(origLocQ[i][f]), locSolved[i][f]))));
+      return Array.from({ length: hostFrames + 1 }, (_, f) => {
+        let sx = 0, sy = 0, sz = 0, sw = 0;
+        for (let d = -smoothFrames; d <= smoothFrames; d += 1) {
+          const idx = Math.max(0, Math.min(hostFrames, f + d));
+          const w = kernel[d + smoothFrames];
+          sx += rvs[idx][0] * w; sy += rvs[idx][1] * w; sz += rvs[idx][2] * w; sw += w;
+        }
+        return qnorm(qmul(origLocQ[i][f], rotVecToQuat([sx / sw, sy / sw, sz / sw])));
+      });
+    });
+    const sm = fkFromLocals(locSmooth);
+    Qfinal = sm.Q; Pfinal = sm.P;
+    for (let f = 0; f <= hostFrames; f += 1) solveFrame(Qfinal, Pfinal, f, 24);
+  }
+  let minAfterY = Infinity;
+  for (let f = 0; f <= hostFrames; f += 1) {
+    const ry = Math.min(rootWorldP[0][1], rootWorldP[f][1]);
+    for (let k = 0; k < nB; k += 1) minAfterY = Math.min(minAfterY, Pfinal[k][f][1] - ry);
+  }
+  return { Q: Qfinal, P: Pfinal, T, origLocQ, clampedFrames, minBeforeY, minAfterY };
+}
 
 // ---- CLI ------------------------------------------------------------------------------------
-const argv = process.argv.slice(2);
+export async function runCli(argv = process.argv.slice(2)) {
 const argOf = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const CASE = argOf('--case');
 if (!CASE) { console.error('usage: node retarget-x.mjs --case <case.json> [--out <dir>] [--scan]'); process.exit(2); }
@@ -239,29 +437,9 @@ if (caseJson.cogScale !== undefined && COG_BASE !== 'gu-absolute')
   throw new Error(`cogScale only applies to cogBase "gu-absolute", but cogBase is ${JSON.stringify(COG_BASE)}; `
     + `remove cogScale or set cogBase "gu-absolute"`);
 const HEAD_BONE = caseJson.head ?? 'Head_00';   // v7: head measurement bone (was hard-wired Head_00)
-const OUTD = argOf('--out', `G:/tmp/XRet/out/${caseJson.name}`);
+const OUTD = argOf('--out', path.join(os.tmpdir(), 'XRet', 'out', caseJson.name));
 const DUAL_CASE = caseJson.guBind === 'source' && Object.hasOwn(caseJson, 'sourceUnits');
 if (!SCAN && !FOOT_SCAN && !DUAL_CASE) fs.mkdirSync(OUTD, { recursive: true });
-
-// ---- quaternion / vector math ([x,y,z,w] Hamilton, column-vector convention) ----------------
-const qmul = (a, b) => [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0], a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
-const qinv = q => [-q[0], -q[1], -q[2], q[3]];
-const qnorm = q => { const l = Math.hypot(...q) || 1; return q.map(x => x / l); };
-const qrot = (q, v) => qmul(qmul(q, [...v, 0]), qinv(q)).slice(0, 3);
-const qang = (a, b) => 2 * Math.acos(Math.min(1, Math.abs(a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3]))) * 180 / Math.PI;
-function slerp(a, b, t) {
-  let d = a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3]; let bb = b;
-  if (d < 0) { bb = b.map(x => -x); d = -d; }
-  if (d > 0.9995) return qnorm(a.map((x, i) => x + (bb[i] - x) * t));
-  const th = Math.acos(Math.min(1, d)), s = Math.sin(th);
-  return a.map((x, i) => (Math.sin((1 - t) * th) * x + Math.sin(t * th) * bb[i]) / s);
-}
-const lerp = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
-const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const len3 = a => Math.hypot(a[0], a[1], a[2]);
-const unit3 = a => { const l = len3(a) || 1; return a.map(x => x / l); };
 const I3 = () => [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const sub = (a, b) => a - b;
 function m3q(M) { // rotation matrix (column-vector, v' = M v) -> quaternion
@@ -425,9 +603,10 @@ if (SOURCE_BIND) {
   }
 }
 if (SOURCE_MULTI) {
-  if (!argOf('--out') || !path.isAbsolute(OUTD) || !/^g:[/\\]tmp[/\\]/i.test(path.resolve(OUTD)) || fs.existsSync(OUTD)
-    || !/^g:[/\\]tmp(?:[/\\]|$)/i.test(fs.realpathSync(path.dirname(path.resolve(OUTD)))))
-    throw new Error('dual source-bind output requires a fresh explicit directory under G:/tmp');
+  const tmpBase = path.resolve(os.tmpdir());
+  const relOut = path.relative(tmpBase, path.resolve(OUTD));
+  if (!argOf('--out') || !path.isAbsolute(OUTD) || relOut.startsWith('..') || path.isAbsolute(relOut) || fs.existsSync(OUTD))
+    throw new Error(`dual source-bind output requires a fresh explicit directory under ${tmpBase}`);
 } else if (SOURCE_BIND && fs.readdirSync(OUTD).length) throw new Error('source-bind output directory must be fresh and empty');
 const ISOLATED = GUC?.isolatedMembers;
 if (ISOLATED !== undefined && hasOwn(GUC, 'arc')) throw new Error('gu.arc and gu.isolatedMembers are mutually exclusive');
@@ -1056,7 +1235,7 @@ const metricBones = ['Cog', HEAD_BONE, 'L_Foot_00', 'R_Foot_00'].filter(n => lis
 // (`guGroundFor`, further down) while the HOST foot plane took the lower median of the same kind of list
 // (`planeOfBone`); a list whose clips stand at two levels then put the median on the wrong level (em012_00_04:
 // 37 host clips, 33 of them the wall/climb family at ~17.8 m and 4 ground clips at ~0.26 m, so the median IS the
-// wall and the body-plant solve lifted five ground clips by 14.3-16.7 m - G:/tmp/x1/reports/ScaleAnomaly.md A1).
+// wall and the body-plant solve lifted five ground clips by 14.3-16.7 m - ScaleAnomaly A1).
 // Both sides call the function below now, and `planeOfBone` reports the old median next to the plane so a two-level
 // list stays visible in `result.json` instead of having to be re-derived.
 // Domain - `mins` is the list of per-clip minima of ONE bone, in the space of the clips (metres):
@@ -1219,7 +1398,7 @@ const hostFootPlane = (() => {
   // the same statistic the GU reference uses, because both answer "where does the standing family stand". Until v8
   // it was this list's lower median, which is right only when the list has ONE standing level: em012_00_04 has 33
   // wall/climb clips at ~17.8 m against 4 ground clips at ~0.26 m, the median landed on the wall and the body-plant
-  // solve lifted five appended ground clips by 14.3-16.7 m (G:/tmp/x1/reports/ScaleAnomaly.md A1; the same 17.799
+  // solve lifted five appended ground clips by 14.3-16.7 m (ScaleAnomaly A1; the same 17.799
   // plane already lifted the motions stage's own ground REPLACE slots 4:1/4:13/4:15).
   // The old median is still REPORTED beside the plane (`median`), and a shift beyond one leg length is a named soft
   // gate (`feetPlaneShift`, `planeShiftGate`), so a two-level list is visible in result.json rather than silent.
@@ -1730,17 +1909,12 @@ function guSeries(pair, hostFrames) {
   out.poses = poses; out.G = G; out.m = m; out.rootRotation = rootRotation; out.scaleTracks = scaleTracks;
   out.rootAtLoop = (loop > 0 && loop < guFrames - 1) ? (guPose(G, m, loop).rootT ?? out.root[0])?.slice(0, 3) ?? null : null;
   if (yawSegs) {
-    const worldRoot = [[0, 0, 0]];
-    for (let f = 1; f < out.root.length; f += 1) {
-      const prev = out.root[f - 1] ?? [0, 0, 0], cur = out.root[f] ?? prev;
-      const dr = [0, 1, 2].map(c => (cur[c] - prev[c]) * TRANSLATION_SCALE);
-      const wdr = qrot(out.codeRootQ[f], dr);
-      const p = worldRoot[f - 1];
-      worldRoot.push([p[0] + wdr[0], p[1] + wdr[1], p[2] + wdr[2]]);
-    }
-    out.rootDelta = worldRoot;
+    const yawIntMode = pair.rootYawIntegrate ?? caseJson.rootYawIntegrate ?? 'local-step';
+    out.rootDelta = integrateRootYaw(out.root, out.codeRootQ, TRANSLATION_SCALE, yawIntMode);
+    out.rootYawIntegrate = yawIntMode;
   } else {
     out.rootDelta = out.root.map(r => (r ? r.map((x, i) => (x - (out.root[0]?.[i] ?? 0)) * TRANSLATION_SCALE) : [0, 0, 0]));
+    out.rootYawIntegrate = null;
   }
   return out;
 }
@@ -1846,7 +2020,8 @@ if (SCAN) {
     }
   }
   const guDoc = { guLmts: Object.fromEntries(G) };
-  const scanPath = 'G:/tmp/XRet/scan-' + caseJson.name + '.json';
+  const scanPath = path.join(os.tmpdir(), 'XRet', 'scan-' + caseJson.name + '.json');
+  fs.mkdirSync(path.dirname(scanPath), { recursive: true });
   fs.writeFileSync(scanPath, JSON.stringify({ host: hostDoc, gu: guDoc, guSource }, null, 1));
   console.log(scanPath);
   process.exit(0);
@@ -1957,8 +2132,11 @@ const plantRunsFor = (mask, S, guBone, hostFrames, drift) => {
     // otherwise an in-place foot path and a travelling foot path are split against different spaces than the hold.
     // The legacy policy keeps its original split rule because its static-GU branch may use a host travel curve.
     const dx = p1[0] - p0[0], dz = p1[2] - p0[2];
-    const cogDx = COG_BASE === 'gu-absolute' ? S.poses[f].T[guCog][0] - S.poses[a].T[guCog][0] : 0;
-    const cogDz = COG_BASE === 'gu-absolute' ? S.poses[f].T[guCog][2] - S.poses[a].T[guCog][2] : 0;
+    const cog0Raw = S.poses[a].T[guCog], cog1Raw = S.poses[f].T[guCog];
+    const cog0 = S.hasCodeYaw && ROOT_POLICY === 'gu-only' ? qrot(S.codeRootQ[a], cog0Raw) : cog0Raw;
+    const cog1 = S.hasCodeYaw && ROOT_POLICY === 'gu-only' ? qrot(S.codeRootQ[f], cog1Raw) : cog1Raw;
+    const cogDx = COG_BASE === 'gu-absolute' ? cog1[0] - cog0[0] : 0;
+    const cogDz = COG_BASE === 'gu-absolute' ? cog1[2] - cog0[2] : 0;
     const distance = ROOT_POLICY === 'gu-only'
       ? Math.hypot((COG_BASE === 'gu-absolute' ? (dx - cogDx) * SCALE + cogDx * TRANSLATION_SCALE : dx * SCALE) + S.rootDelta[f][0] - S.rootDelta[a][0],
         (COG_BASE === 'gu-absolute' ? (dz - cogDz) * SCALE + cogDz * TRANSLATION_SCALE : dz * SCALE) + S.rootDelta[f][2] - S.rootDelta[a][2])
@@ -2257,10 +2435,12 @@ for (const pair of PAIRS) {
     guLmt: pair.guLmt, guMotion: pair.guMotion,
     guRootMotion: pair.guRootMotion ?? null,
     guCodeYaw: pair.guCodeYaw ?? null,
+    rootYawIntegrate: pair.rootYawIntegrate ?? caseJson.rootYawIntegrate ?? null,
     cogYOffset: pair.cogYOffset ?? null,
     rootPolicy: pairRootPolicy,
     rootOriginZero: !!pairRootOriginZero,
     noFloorClamp: !!pair.noFloorClamp,
+    tailFloorClamp: pair.tailFloorClamp !== undefined ? pair.tailFloorClamp : (caseJson.tailFloorClamp ?? null),
   });
   const r = { role: pair.role, host: HOST.em, file: listFile, slotId: pair.slotId, gu: `${GUC.em}/${pair.guLmt}/${pair.guMotion}`,
     ...(pair.guRootMotion ? { guRootMotion: `${pair.guRootMotion.guLmt}:${pair.guRootMotion.guMotion}` } : {}),
@@ -2393,7 +2573,7 @@ for (const pair of PAIRS) {
   // em002_00_4#41 runs z -6.06 -> +13.49 (a 19.55 m range on a 13.49 m net), and a loop clip that walks out and comes
   // back has a net of 0 with a real excursion. Measured HERE because it decides whether the payload's own Root
   // translation is used at all (see the Root section below and the decodability check just below).
-  // 0.05 m is retarget4's rule (`guRootTravel >= 0.05`, G:/tmp/OpusMotMerge00/retarget4b.mjs:401). A GU GapLmtX track
+  // 0.05 m is retarget4's rule (`guRootTravel >= 0.05`). A GU GapLmtX track
   // that is present but static measures EXACTLY 0 on every frame (six of the eight em002 bank-100 slots), so any
   // positive threshold separates the two families; 0.05 m is 5 cm on a 1.5-2 m tall monster, i.e. under one bone
   // length, and two orders of magnitude below the smallest authoured travel in the cases ported so far (7.18 m here).
@@ -2535,7 +2715,7 @@ for (const pair of PAIRS) {
   // Rg * (GU posed direction), which is what the gu2mesh mesh rebind does (R_k maps the GU rest direction onto
   // the host rest direction, vertices :348 and normals :356). With D = Rg*dGU*inv(Rg) the bone direction becomes
   // Rg*dGU*d_rest; with the earlier D = dGU*inv(Rg) it became dGU*d_rest, i.e. the GU pose in GU axes (the v1
-  // defect measured in G:/tmp/XRet/RetargetXX.md section 3).
+  // defect measured in RetargetXX section 3).
   const Ds = new Map();   // host bone -> per-frame quaternion
   for (const n of drivenNames) {
     const d = drive.get(n);
@@ -3194,8 +3374,8 @@ for (const pair of PAIRS) {
     // for a 1.4 m body lift), and `below` stayed 0 for it: `above` is that missing quantity, measured on the same
     // frames with the same `isFootContact`, and compared against the same 0.05 m floor (`feetFk`'s limit) with the
     // same "may not create a violation nor deepen an existing one" bar. Without it the bisection was skipped for every
-    // upward ramp (`full.w === 0` by construction) and the FULL ramp shipped: case G:/tmp/x1/case-3-3.json ended at
-    // seam 0 / footDeviation 1.6016 m, G:/tmp/AuthorDashBite/case-dashbitemid-214.json at 0 / 1.6672 m.
+    // upward ramp (`full.w === 0` by construction) and the FULL ramp shipped: case-3-3.json ended at
+    // seam 0 / footDeviation 1.6016 m, case-dashbitemid-214.json at 0 / 1.6672 m.
     const trial = sc => {
       const t2 = cogT.map((t, f) => { const u = f / n; return t.map((x, c) => x + (d0[c] + (dN[c] - d0[c]) * u) * gain * sc); });
       const b2 = buildAll(t2), tg = ikTargetsOf(b2.worldP);
@@ -3352,6 +3532,103 @@ for (const pair of PAIRS) {
       rotations: solved.stats.bones.map(n => ({ bone: n, guBone: drive.get(n).g, contactMask: boneMasks.get(n),
         beforeWorldQ: before.worldQ.get(n).map(roundQ), targetWorldQ: targetQ.get(n).map(roundQ) })) };
     r.cogMode += ' + explicit GU contact CCD (no donor ramp; original rotation gates retained)';
+  }
+  // Optional 3D FK Tail Floor Clamp (`tailFloorClamp`, default OFF for 100% backward compatibility):
+  // Gently lifts local pitch along `Tail_00..Tail_05` so every bone in `bones` stays >= Root.y + minBoneY,
+  // preserving exact bone lengths, temporal smoothness (`smoothFrames`), and never touching Cog or legs.
+  const tfcSpec = pair.tailFloorClamp !== undefined ? pair.tailFloorClamp : (caseJson.tailFloorClamp ?? null);
+  if (tfcSpec) {
+    const minBoneY = typeof tfcSpec === 'object' && Number.isFinite(tfcSpec.minBoneY) ? tfcSpec.minBoneY : 0.95;
+    const tipExtraY = typeof tfcSpec === 'object' && Number.isFinite(tfcSpec.tipExtraY) ? tfcSpec.tipExtraY : 0;
+    const smoothFrames = typeof tfcSpec === 'object' && Number.isInteger(tfcSpec.smoothFrames) && tfcSpec.smoothFrames >= 0 ? tfcSpec.smoothFrames : 5;
+    const reqBones = (typeof tfcSpec === 'object' && Array.isArray(tfcSpec.bones) && tfcSpec.bones.length >= 2)
+      ? tfcSpec.bones
+      : (tail?.rise?.length >= 2 ? tail.rise : ['Tail_00', 'Tail_01', 'Tail_02', 'Tail_03', 'Tail_04', 'Tail_05', 'Tail_06']);
+    const chain = reqBones.filter(n => listBone.has(n) && drive.has(n));
+    let chainValid = chain.length >= 2;
+    for (let i = 1; i < chain.length; i += 1) {
+      if (parentOf.get(chain[i]) !== chain[i - 1]) { chainValid = false; break; }
+    }
+    if (chainValid) {
+      const nB = chain.length;
+      const jWeights = (typeof tfcSpec === 'object' && Array.isArray(tfcSpec.weights) && tfcSpec.weights.length >= nB - 1)
+        ? tfcSpec.weights
+        : null;
+      const parentOfRootName = parentOf.get(chain[0]);
+      const parentWorldQ = parentOfRootName ? worldQ.get(parentOfRootName) : Array.from({ length: hostFrames + 1 }, () => [0, 0, 0, 1]);
+      const rootWorldP = worldP.get('Root');
+      const cogWorldQ = worldQ.get('Cog');
+      const origQ = chain.map(n => worldQ.get(n).map(q => q.slice()));
+      const origP = chain.map(n => worldP.get(n).map(p => p.slice()));
+      const { Q: Qfinal, T, origLocQ, clampedFrames, minBeforeY } = applyTailFloorClamp({
+        origQ,
+        origP,
+        parentWorldQ,
+        rootWorldP,
+        cogWorldQ,
+        hostFrames,
+        minBoneY,
+        tipExtraY,
+        smoothFrames,
+        weights: jWeights,
+      });
+      if (clampedFrames > 0) {
+        // Pass 4: top-down quantisation matching file codec + descendant propagation
+        const wq = new Map(worldQ), wp = new Map(worldP), lq = new Map(localsQ);
+        const Qq = chain.map(() => new Array(hostFrames + 1));
+        let maxLiftDeg = 0;
+        for (let i = 0; i < nB; i += 1) {
+          const pQ = i === 0 ? parentWorldQ : Qq[i - 1];
+          const loc = [];
+          for (let f = 0; f <= hostFrames; f += 1) {
+            const l = qnorm(qmul(qinv(pQ[f]), Qfinal[i][f]));
+            loc.push(l);
+            maxLiftDeg = Math.max(maxLiftDeg, qang(origLocQ[i][f], l));
+          }
+          const e = encodeRotation(loc, rotFmt), dq = decodeQuatSeries(e, hostFrames + 1);
+          for (let f = 0; f <= hostFrames; f += 1) Qq[i][f] = qnorm(qmul(pQ[f], dq[f]));
+        }
+        const Pq = chain.map(() => new Array(hostFrames + 1));
+        for (let f = 0; f <= hostFrames; f += 1) Pq[0][f] = origP[0][f].slice();
+        for (let i = 1; i < nB; i += 1) for (let f = 0; f <= hostFrames; f += 1) {
+          const o = qrot(Qq[i - 1][f], T[i][f]);
+          Pq[i][f] = [Pq[i - 1][f][0] + o[0], Pq[i - 1][f][1] + o[1], Pq[i - 1][f][2] + o[2]];
+        }
+        for (let i = 0; i < nB; i += 1) {
+          wq.set(chain[i], Qq[i]); wp.set(chain[i], Pq[i]);
+          const old = localsQ.get(chain[i]);
+          const pQ = i === 0 ? parentWorldQ : Qq[i - 1];
+          lq.set(chain[i], Qq[i].map((q, f) => ({ q: qnorm(qmul(qinv(pQ[f]), q)), t: old[f].t })));
+        }
+        const chainSet = new Set(chain);
+        for (const n of order) {
+          if (chainSet.has(n)) continue;
+          const p = parentOf.get(n);
+          if (!p || !wq.has(p)) continue;
+          let anc = p, inSub = false;
+          while (anc) { if (chainSet.has(anc)) { inSub = true; break; } anc = parentOf.get(anc); }
+          if (!inSub) continue;
+          const loc = lq.get(n);
+          const pqArr = wq.get(p), ppArr = wp.get(p);
+          const nq = [], np = [];
+          for (let f = 0; f <= hostFrames; f += 1) {
+            nq.push(qnorm(qmul(pqArr[f], loc[f].q)));
+            np.push(qrot(pqArr[f], loc[f].t).map((x, c) => x + ppArr[f][c]));
+          }
+          wq.set(n, nq); wp.set(n, np);
+        }
+        build = { ...build, worldQ: wq, worldP: wp, localsQ: lq };
+        ({ worldQ, worldP, localsQ, ikT, ikQ } = build);
+        let minAfterY = Infinity;
+        for (let f = 0; f <= hostFrames; f += 1) {
+          const ry = Math.min(rootWorldP[0][1], rootWorldP[f][1]);
+          for (let k = 0; k < nB; k += 1) minAfterY = Math.min(minAfterY, Pq[k][f][1] - ry);
+        }
+        r.tailFloorClamp = { minBoneY, tipExtraY, smoothFrames, bones: chain, clampedFrames, minBeforeY: +minBeforeY.toFixed(4), minAfterY: +minAfterY.toFixed(4), maxLiftDeg: +maxLiftDeg.toFixed(2) };
+      } else {
+        r.tailFloorClamp = { minBoneY, tipExtraY, smoothFrames, bones: chain, clampedFrames: 0, minBeforeY: +minBeforeY.toFixed(4), minAfterY: +minBeforeY.toFixed(4), maxLiftDeg: 0 };
+      }
+    }
   }
   const ikTargets = ikTargetsOf(worldP);
   IK.forEach((p, i) => {
@@ -4037,10 +4314,16 @@ for (const r of results) {
       return parts.length ? `(${parts.join('; ')})` : '';
     };
     const why = bad.map((r) => r.slotId + ':' + r.gateAll + '/' + r.status + val(r)).join(' ');
-    if (process.argv.includes('--informational')) console.log('  INFORMATIONAL: ' + why);
+    if (argv.includes('--informational')) console.log('  INFORMATIONAL: ' + why);
     else { console.log('  GATE FAILURES: ' + why + (SOURCE_MULTI ? '' : ' (re-run with --informational to accept)')); process.exitCode = 1; }
-  } else if (soft.length && process.argv.includes('--strict-quality')) {
+  } else if (soft.length && argv.includes('--strict-quality')) {
     console.log('  GATE FAILURES (--strict-quality): ' + soft.map((r) => r.slotId).join(' '));
     process.exitCode = 1;
   }
+}
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  await runCli();
 }

@@ -3,10 +3,10 @@
 // (PC/Steam).
 //
 // SPDX-License-Identifier: MIT
-// Licensed under the GNU General Public License v3.0 or later (see LICENSE at the
-// repository root). This file is own code: only format facts were taken from
+// Licensed under the MIT License (see LICENSE at the repository root).
+// This file is own code: only format facts were taken from
 // docs/formats/mesh-motion.md section R3 (".tex.28"), which is the write-up of the
-// local probes under MHRS-private/mesh-motion-probe/ (logs/slices/r3-tex.txt, the
+// Verified against RE Engine texture container format probes (the
 // hex-dumped headers, and .tmp/reports-mhrs/r3-tex.md, the 20-record mip-table
 // decode). No third-party source was copied and no game data is embedded here.
 //

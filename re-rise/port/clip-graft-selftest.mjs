@@ -3,7 +3,7 @@
 //
 //   node MHRS/tools/port/clip-graft-selftest.mjs [--motlist <file>] [--corpus <dir>] [--work <dir>] [--verbose]
 //
-// Writes only under --work (default G:/tmp/slices/sr-q46/selftest): the produced motlists, the temp files
+// Writes only under --work (default <tmpdir>/clip-graft-selftest): the produced motlists, the temp files
 // the tool deletes itself, and accounting.json. Never writes a game install, a pak or MHRS/.
 //
 // Input: a real vanilla motlist that has BOTH a blockless slot and a donor slot whose block carries an
@@ -28,25 +28,25 @@
 //                run byte for byte  (extra: determinism + the machine-readable accounting)
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 import * as cg from "./clip-graft.mjs";
+import * as ce from "../clip-edit.mjs";
+import { parseMotlist } from "../motlist.mjs";
 
-const TOOLS = "G:/omp works/MHRS/tools";
-const ce = await import(pathToFileURL(path.join(TOOLS, "clip-edit.mjs")).href);
-const { parseMotlist } = await import(pathToFileURL(path.join(TOOLS, "motlist.mjs")).href);
-
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COUNT_OFF = 0x17;
-const TOOL = path.join(TOOLS, "port", "clip-graft.mjs");
+const TOOL = path.join(HERE, "clip-graft.mjs");
 
 // ---------------------------------------------------------------------------------------------
 // argv
 // ---------------------------------------------------------------------------------------------
 const argv = process.argv.slice(2);
-const opt = { motlist: null, corpus: null, work: "G:/tmp/slices/sr-q46/selftest", verbose: false };
+const opt = { motlist: null, corpus: null, work: path.join(os.tmpdir(), "clip-graft-selftest"), verbose: false };
 for (let i = 0; i < argv.length; i += 1) {
   const a = argv[i];
   if (a === "--motlist" || a === "--corpus" || a === "--work") {
@@ -59,8 +59,10 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 
 const WORK = path.resolve(opt.work);
-if (!/^[A-Za-z]:[\\/]tmp[\\/]/i.test(WORK)) {
-  console.error(`--work must be under G:/tmp/ (got ${WORK}); this harness deletes its work dir on start`);
+const tmpBase = path.resolve(os.tmpdir());
+const relWork = path.relative(tmpBase, WORK);
+if (relWork.startsWith("..") || path.isAbsolute(relWork)) {
+  console.error(`--work must be under ${tmpBase} (got ${WORK}); this harness deletes its work dir on start`);
   process.exit(2);
 }
 const OUT = path.join(WORK, "out");
@@ -127,14 +129,7 @@ function pickDonor(donors) {
 // ---------------------------------------------------------------------------------------------
 // input selection
 // ---------------------------------------------------------------------------------------------
-const CANDIDATES = [
-  "G:/omp works/MHRS-private/em001/re_chunk_000.pak/natives/stm/enemy/em001/00/mot/em001_00_00.motlist.528",
-  "G:/tmp/slices/sr-q42/in/vanilla-em001_00_09.motlist.528",
-  "G:/tmp/slices/sr-q42/in/natives/stm/enemy/em001/00/mot/em001_00_09.motlist.528",
-  "G:/tmp/motq/natives/stm/enemy/em001/00/mot/em001_00_05.motlist.528",
-  "G:/tmp/pgvan2/natives/stm/enemy/em001/00/mot/em001_00_09.motlist.528",
-  "G:/omp works/MHRS-private/mesh-motion-probe/natives/stm/enemy/em001/00/mot/em001_00_00.motlist.528",
-];
+const CANDIDATES = process.env.CLIP_GRAFT_MOTLIST ? [process.env.CLIP_GRAFT_MOTLIST] : [];
 
 const tried = [];
 let CHOSEN = null;

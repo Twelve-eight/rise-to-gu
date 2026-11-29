@@ -1,7 +1,7 @@
 // rcolgrow.mjs — add GU attacks to an existing MH Rise .rcol (v<25) attack collider.
 //
 // Builds on the byte-identical-gated reader/writer in ./rcol.mjs (the repository copy of the former
-// G:/tmp/SD/RcolFormat769/rcol.mjs, imported read-only, never modified). Adds:
+// ./rcol.mjs, imported read-only, never modified). Adds:
 //   addAttack(model, opts, dump) -> { hitDataId, rowIndex, groupIndex, recordInstance,
 //                                    shapeInstances, shapeIndices, shiftedShapes }
 //   writeRcolGrow(model) -> Buffer   (plain writeRcol for untouched models)

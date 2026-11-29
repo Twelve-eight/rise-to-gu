@@ -2,7 +2,7 @@
 // MHGU stage MOD v212 decoder + exporter (Switch, little endian).
 //
 // Independent re-implementation (does not import MHGU/tools/mhgu/mod.mjs). Facts, oracles and the
-// per-format layout table are documented in G:/tmp/SE/GuStageMod.md; every claim there cites the
+// per-format layout table derived from MHGU stage MOD surveys; every claim cites the
 // probe script + numbers that established it.
 //
 // Differences from the shared reader that matter for STAGE files:
@@ -36,7 +36,7 @@ const MESH_SIZE = 48, BONE_SIZE = 24, MAT_NAME_SIZE = 128, GROUP_SIZE = 32;
 // ---------------------------------------------------------------------------------------------
 // Per-format vertex layouts. `off`/`stride` are in bytes; `pos: 'f32x3'` = 3 little-endian f32,
 // `pos: 'u16cube'` = 3 u16 quantised inside the header cube (bboxMin + raw*Q, see quantScale()).
-// Every entry below was established by oracle in G:/tmp/SE/GuStageMod.md (survey/regress output).
+// Every entry below was established by oracle survey/regress output.
 export const FORMATS = {
   '207d603b': { // stage terrain + most props (u32 LE at mesh+20; byte order 3b 60 7d 20)
     stride: 24, pos: ['f32x3', 0], nrm: ['u10_10_10', 12], uv: ['f16x2', 16], col: ['u8x4', 20],

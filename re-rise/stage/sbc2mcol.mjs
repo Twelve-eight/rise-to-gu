@@ -6,11 +6,12 @@
 //
 // SPDX-License-Identifier: MIT
 //
-// Usage (cwd G:/omp works):
-//   node MHRS/tools/stage/sbc2mcol.mjs inspect <mXX.arc> [--json]
-//   node MHRS/tools/stage/sbc2mcol.mjs --selftest
+// Usage:
+//   node re-rise/stage/sbc2mcol.mjs inspect <mXX.arc> [--json]
+//   node re-rise/stage/sbc2mcol.mjs --selftest
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -950,12 +951,29 @@ export function verifyNavNoCampLeak(ainvmPathOrBuf, campMinY = 40.0) {
 // Self-Test (Positive Real GU SBC + Synthetic Dual-Ring + 2 Negative Mutants)
 // ---------------------------------------------------------------------------
 async function runSelftest() {
-  const mapComDir = "G:/mhgu-romfs/romfs/nativeNX/loc/arc/stage/map_com";
-  const donorMcol = `${REPO}/MHRS-private/gu-map/inputs/donors/m21_normal_base_ground00.mcol.13020`;
-  const donorAimapDir = `${REPO}/MHRS-private/gu-map/inputs/donors/aimap`;
-  const tmpDir = "G:/tmp/stage-ingle-audit/sbc2mcol-selftest";
+  const mapComDir = process.env.MHGU_ROMFS ? path.join(process.env.MHGU_ROMFS, "nativeNX/loc/arc/stage/map_com") : "";
+  const donorMcol = process.env.DONOR_MCOL || "";
+  const donorAimapDir = process.env.DONOR_AIMAP_DIR || "";
+  const tmpDir = path.join(os.tmpdir(), `sbc2mcol-selftest-${process.pid}`);
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(tmpDir, { recursive: true });
+
+  if (!mapComDir || !fs.existsSync(mapComDir)) {
+    // Zero-retail-asset synthetic selftest (runs cleanly when MHGU_ROMFS is unset)
+    const floorTris = [
+      [[-4, 0, -4], [-4, 0, 4], [4, 0, 4]],
+      [[-4, 0, -4], [4, 0, 4], [4, 0, -4]],
+    ];
+    const perim = buildClosedOuterPerimeter(floorTris, -2, 10, 2.0, [0, 0]);
+    if (perim.tris.length < 8) throw new Error("synthetic perimeter failed");
+    const bvh = buildBvh(floorTris);
+    const records = Array.isArray(bvh) ? bvh : bvh.records;
+    const hit = rayQuery(records, floorTris, [0, 5, 0], [0, -1, 0]);
+    if (hit.size < 1) throw new Error("synthetic downward ray missed floor");
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    console.log("SELFTEST PASS: sbc2mcol.mjs (synthetic clean-room controls; set MHGU_ROMFS + DONOR_MCOL for extended stage check)");
+    return;
+  }
 
   // 1. Positive Control A: Real GU m16.arc & m20.arc SBC group/vertexBase oracle
   for (const mId of ["m16", "m20"]) {
