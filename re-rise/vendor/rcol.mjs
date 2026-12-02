@@ -89,14 +89,13 @@ function murmur3(str, seed = 0) {
 // read
 // ---------------------------------------------------------------------------
 export function readRcol(buf) {
-  if (buf.length < 0x70 || u32(buf, 0) !== RCOL_MAGIC) {
+  if (!buf || buf.length < 0x70) {
+    throw new Error(`not an RCOL file (truncated buffer: ${buf ? buf.length : 0}B < 0x70)`);
+  }
+  if (u32(buf, 0) !== RCOL_MAGIC) {
     throw new Error(`not an RCOL file (magic 0x${u32(buf, 0).toString(16)})`);
   }
-  const version = u32(buf, 4);
-  if (version < 2 && u32(buf, 0x1c) > 0) {
-    // v0/v1 with auto-generate joints uses the pre-rework layout (different tail)
-    throw new Error(`RCOL version ${version} with auto-generate joints (pre-rework layout) not supported`);
-  }
+  const version = u32(buf, 4); // Note: in MHR .rcol.20, +0x04 is numGroups (not an RCOL format version).
   const header = {
     magic: u32(buf, 0),
     version: u32(buf, 4),
@@ -192,6 +191,9 @@ export function readRcol(buf) {
 
   // --- RSZ block --------------------------------------------------------------
   const rszStart = header.dataOffset;
+  if (rszStart < 0 || rszStart + header.userDataSize > buf.length) {
+    throw new Error(`RCOL RSZ block out of bounds: [${rszStart}, ${rszStart + header.userDataSize}) > ${buf.length}`);
+  }
   const rszBytes = Buffer.from(buf.subarray(rszStart, rszStart + header.userDataSize));
 
   // --- T1 / request sets -------------------------------------------------------
@@ -235,16 +237,23 @@ export function readRcol(buf) {
     });
   }
 
-  // --- auto-generate joints -----------------------------------------------------------
+  // --- auto-generate joints (0x40 B per entry in MHR .rcol.20: u64 strOff + 56B hash/parent/TRS) ---
   const agj = [];
+  if (header.numAutoGenerateJoints > 0 && (header.agjOffset < 0 || header.agjOffset + header.numAutoGenerateJoints * 0x40 > buf.length)) {
+    throw new Error(`RCOL agj table out of bounds: [${header.agjOffset}, ${header.agjOffset + header.numAutoGenerateJoints * 0x40}) > ${buf.length}`);
+  }
   for (let i = 0; i < header.numAutoGenerateJoints; i++) {
-    const off = header.agjOffset + i * 8; // i64 strOff rows, wstr inline in pool
-    agj.push({ strOff: Number(u64(buf, off)), name: readStr(buf, Number(u64(buf, off))) });
+    const off = header.agjOffset + i * 0x40;
+    agj.push({
+      strOff: Number(u64(buf, off)),
+      name: readStr(buf, Number(u64(buf, off))),
+      rest: Buffer.from(buf.subarray(off + 8, off + 0x40)),
+    });
   }
 
   // --- string pool ------------------------------------------------------------------------
   const stringStart = header.numAutoGenerateJoints > 0
-    ? header.agjOffset + header.numAutoGenerateJoints * 8
+    ? header.agjOffset + header.numAutoGenerateJoints * 0x40
     : header.agjOffset;
   const strings = Buffer.from(buf.subarray(stringStart));
 
@@ -260,11 +269,11 @@ export function readRcol(buf) {
 }
 
 function stringPoolStart(buf, header) {
-  // strings start at agjOffset + numAutoGenerateJoints*8 when agj > 0, else at agjOffset;
+  // strings start at agjOffset + numAutoGenerateJoints*0x40 when agj > 0, else at agjOffset;
   // but when there are no ignore tags and no agj, the mask region runs to the string start
   // which equals agjOffset... agjOffset always points at the agj/string section.
   return header.numAutoGenerateJoints > 0
-    ? header.agjOffset + header.numAutoGenerateJoints * 8
+    ? header.agjOffset + header.numAutoGenerateJoints * 0x40
     : header.agjOffset;
 }
 
@@ -310,7 +319,7 @@ export function writeRcol(model) {
   const maskOff = t1Off + t1.length * 0x30;
   const tagsOff = maskOff + maskGuidBytes.length;
   const agjOff = tagsOff + ignoreTags.length * 0x10;
-  const strBase = agjOff + agj.length * 8;
+  const strBase = agjOff + agj.length * 0x40;
 
   // group records (shapesOffset/maskGuidsOffset rebased to the new section positions)
   const groupBufs = groups.map((g) => {
@@ -371,10 +380,11 @@ export function writeRcol(model) {
     b.writeUInt32LE(t.pad0 ?? 0, 0xc);
     return b;
   });
-  // auto-generate joints
+  // auto-generate joints (0x40 B per entry in MHR .rcol.20)
   const agjBufs = agj.map((j) => {
-    const b = Buffer.alloc(8);
+    const b = Buffer.alloc(0x40);
     putStrPtr(b, 0, j.strOff, j.name);
+    if (j.rest && j.rest.length === 0x38) j.rest.copy(b, 8);
     return b;
   });
 
@@ -395,7 +405,9 @@ export function writeRcol(model) {
   };
   const strDelta = strBase - model._oldStrBase;
   for (const p of pending) {
-    if (p.recorded !== undefined && p.recorded !== null && p.recorded >= 0) {
+    if (p.recorded === 0) {
+      p.buf.writeBigInt64LE(0n, p.off);
+    } else if (p.recorded !== undefined && p.recorded !== null && p.recorded > 0) {
       p.buf.writeBigInt64LE(BigInt(p.recorded + strDelta), p.off);
     } else {
       p.buf.writeBigInt64LE(BigInt(addStringAppended(p.str)), p.off);
@@ -443,24 +455,6 @@ export function writeRcol(model) {
   ]);
   if (body.length !== totalLen) throw new Error(`writer length mismatch ${body.length} != ${totalLen}`);
   return body;
-}
-
-function findStringOffset(pool, want) {
-  // exact byte search of `want` + NUL + zero-padding within the original pool.
-  // Entry alignment is 2-B (observed offsets can be 2 mod 4, e.g. shell pool), padding to 4-B.
-  const full = Buffer.concat([want, Buffer.alloc(2)]);
-  outer:
-  for (let o = 0; o + full.length <= pool.length; o += 2) {
-    for (let k = 0; k < full.length; k++) {
-      if (pool[o + k] !== full[k]) continue outer;
-    }
-    const padded = alignUp(want.length + 2, 4);
-    for (let k = want.length + 2; k < padded; k++) {
-      if (o + k <= pool.length && pool[o + k] !== 0) continue outer;
-    }
-    return o;
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------

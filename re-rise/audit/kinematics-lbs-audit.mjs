@@ -11,14 +11,17 @@
 //   Dim 1 (Foot Skate):
 //     Computes cumulative horizontal foot sliding distance and max per-frame step during
 //     ground contact (FootY < 0.25m) across custom / overridden motlist slots.
-//   Dim 2 (Tail/Appendage Real Multi-Bone 8-Weight LBS Floor Clipping + `.chain.48` Gravity):
+//   Dim 2 (Tail/Wing/Appendage Real Multi-Bone 8-Weight LBS Floor Clipping, Wing Membrane Stretch & `.chain.48` Gravity):
 //     Parses `.mesh` skeleton, invBind matrices, and LOD0 8-weight skinning stream;
-//     evaluates real Linear Blend Skinning on 26-direction convex-envelope tail/appendage vertices,
-//     flagging minTailLbsY < -0.30m (catching club/mesh clipping even when bone centers stay > 0).
+//     evaluates real Linear Blend Skinning at full `step=1` frame resolution on 26-direction convex-envelope
+//     tail/appendage vertices and wing-membrane/seam edges, flagging `minTailLbsY < -0.30m` (ground) /
+//     `< -0.50m` (aerial), aerial `footY.min < -0.15m`, transient wing-membrane tears (`>3.5x` / `>5.0x`),
+//     and frozen auxiliary wing/film bones.
 //     Also audits `.chain.48` via `chain48.mjs` (112 B Group stride + explicit settingID @ +0x18).
-//   Dim 3 (Shared Slot Root-Displacement & Height Semantic Drift):
+//   Dim 3 (Shared Slot Root-Displacement, `WorldCogY` Derivatives, `median(FootY)`, & Phase `seamAng` Drift):
 //     Compares overridden Bank 0 / Bank 1 / Bank 100 (and overridden <30000 slots) against
-//     an optional baseline directory (`--vanilla-dir`) or intrinsic end-10-frame teleport heuristics.
+//     an optional baseline directory (`--vanilla-dir`), computes unrounded IEEE-754 `WorldCogY` C1/C2/2-4f
+//     reversal spikes and multi-phase `seamAng`/`seamY` continuity, plus intrinsic end-10-frame teleport heuristics.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -85,6 +88,17 @@ export const lerp3 = (a, b, t) => [
   a[2] + (b[2] - a[2]) * t,
 ];
 
+export const qangDeg = (a, b) => {
+  const qa = qnorm(a);
+  const qb = qnorm(b);
+  const d = Math.min(1, Math.abs(qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3]));
+  return (2 * Math.acos(d) * 180) / Math.PI;
+};
+
+function fmt4(v) {
+  return typeof v === "number" && Number.isFinite(v) ? v.toFixed(4) : String(v);
+}
+
 // Row-vector times 4x4 row-major matrix (RE Engine mesh world/invBind layout: translation at [12,13,14])
 export function mulPointMat4(p, m) {
   return [
@@ -92,6 +106,25 @@ export function mulPointMat4(p, m) {
     p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13],
     p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14],
   ];
+}
+
+/**
+ * Evaluate real multi-bone (up to 8-weight) Linear Blend Skinning world-space 3D position for a single vertex.
+ */
+export function evalLbsVertexPos(infls, WQ, WP) {
+  let wx = 0, wy = 0, wz = 0, wSum = 0;
+  for (let k = 0; k < infls.length; k++) {
+    const inf = infls[k];
+    const wq = WQ.get(inf.name);
+    const wp = WP.get(inf.name);
+    if (!wq || !wp) continue;
+    const rp = qrot(wq, inf.pLocal);
+    wx += inf.w * (rp[0] + wp[0]);
+    wy += inf.w * (rp[1] + wp[1]);
+    wz += inf.w * (rp[2] + wp[2]);
+    wSum += inf.w;
+  }
+  return wSum > 0.01 ? [wx / wSum, wy / wSum, wz / wSum] : null;
 }
 
 /**
@@ -116,6 +149,65 @@ export function evalLbsVertexY(infls, WQ, WP) {
     wSum += inf.w;
   }
   return wSum > 0.01 ? wy / wSum : null;
+}
+
+/**
+ * Compute unrounded WorldCogY C1/C2 derivatives and 2-4 frame round-trip reversal spike amplitude.
+ */
+export function computeCogYDerivatives(cogYs) {
+  let maxD1 = 0, maxD1Frame = -1;
+  let maxD2 = 0, maxD2Frame = -1;
+  let revSpike24 = 0, revSpike24Frame = -1;
+  const n = cogYs.length;
+  for (let f = 1; f < n; f++) {
+    const d1 = Math.abs(cogYs[f] - cogYs[f - 1]);
+    if (d1 > maxD1) { maxD1 = d1; maxD1Frame = f; }
+  }
+  for (let f = 1; f < n - 1; f++) {
+    const d2 = Math.abs(cogYs[f + 1] - 2 * cogYs[f] + cogYs[f - 1]);
+    if (d2 > maxD2) { maxD2 = d2; maxD2Frame = f; }
+  }
+  for (let a = 0; a < n - 2; a++) {
+    const maxC = Math.min(n - 1, a + 4);
+    for (let c = a + 2; c <= maxC; c++) {
+      for (let b = a + 1; b < c; b++) {
+        const leg1 = cogYs[b] - cogYs[a];
+        const leg2 = cogYs[c] - cogYs[b];
+        if (leg1 * leg2 < 0) {
+          const amp = Math.min(Math.abs(leg1), Math.abs(leg2));
+          if (amp > revSpike24) { revSpike24 = amp; revSpike24Frame = b; }
+        }
+      }
+    }
+  }
+  return { maxD1, maxD1Frame, maxD2, maxD2Frame, revSpike24, revSpike24Frame };
+}
+
+/**
+ * Evaluate multi-phase WorldCogY height seam (`seamY`) and Cog orientation angle seam (`seamAng`, deg)
+ * between the final frame of Phase A and the first frame of Phase B.
+ */
+export function computeSeamContinuity(phaseA, phaseB, {
+  interpFrames = 0,
+  maxSeamY = 0.60,
+  maxHardCutDeg = 25.0,
+  maxBlendDeg = 45.0,
+} = {}) {
+  const endPos = phaseA?.seamAnchor?.endPos ?? phaseA?.endPos ?? [0, phaseA?.cogY?.end ?? 0, 0];
+  const startPos = phaseB?.seamAnchor?.startPos ?? phaseB?.startPos ?? [0, phaseB?.cogY?.start ?? 0, 0];
+  const endQ = phaseA?.seamAnchor?.endQ ?? phaseA?.endQ ?? [0, 0, 0, 1];
+  const startQ = phaseB?.seamAnchor?.startQ ?? phaseB?.startQ ?? [0, 0, 0, 1];
+  const seamY = Math.abs(endPos[1] - startPos[1]);
+  const seamAng = qangDeg(endQ, startQ);
+  const maxAllowedAng = interpFrames === 0 ? maxHardCutDeg : maxBlendDeg;
+  return {
+    seamY,
+    seamAng,
+    interpFrames,
+    maxSeamY,
+    maxAllowedAng,
+    ok: seamY <= maxSeamY && seamAng <= maxAllowedAng,
+  };
 }
 
 // ============================================================================
@@ -279,6 +371,7 @@ export function parseFsmSlotStances(fsmPath, dump) {
 
   function extractNodePlayMotion(node) {
     let explicitStance = null;
+    const explicitStances = new Set();
     const playPairs = [];
     for (let j = 0; j < (node.actions?.length ?? 0); j += 1) {
       const ref = ai.get(nkey(node.actions[j], node.actionsEx[j]));
@@ -292,6 +385,7 @@ export function parseFsmSlotStances(fsmPath, dump) {
         typeof inst.fields?.stance_param === "number"
       ) {
         explicitStance = inst.fields.stance_param;
+        explicitStances.add(inst.fields.stance_param);
       }
       if (
         inst.className === "snow.enemy.fsm.action.EnemyPlayMotion" ||
@@ -317,7 +411,7 @@ export function parseFsmSlotStances(fsmPath, dump) {
       seen.add(k);
       uniq.push(p);
     }
-    return { explicitStance, pairs: uniq };
+    return { explicitStance, explicitStances, pairs: uniq };
   }
 
   for (const node of fsm.nodes) {
@@ -365,11 +459,18 @@ export function parseFsmSlotStances(fsmPath, dump) {
       const phases = [];
       for (const pn of ordered) {
         const info = extractNodePlayMotion(pn);
-        if (info.explicitStance !== null) curStance = info.explicitStance;
+        const phaseStances = new Set();
+        if (info.explicitStances.size > 0) {
+          for (const stVal of info.explicitStances) phaseStances.add(stVal);
+          curStance = info.explicitStance;
+        } else {
+          phaseStances.add(curStance);
+        }
         const isBank50Turn = info.pairs.length > 0 && info.pairs.every((p) => p.bank === 50);
         phases.push({
           name: pn.name,
           stance: curStance,
+          stances: phaseStances,
           explicitStance: info.explicitStance,
           pairs: info.pairs,
           isBank50Turn,
@@ -385,7 +486,7 @@ export function parseFsmSlotStances(fsmPath, dump) {
           const k = `${pair.bank}:${pair.motion}`;
           if (!slotMeta.has(k)) slotMeta.set(k, { stances: new Set(), states: new Set(), phaseRefs: [] });
           const m = slotMeta.get(k);
-          m.stances.add(ph.stance);
+          for (const stVal of ph.stances) m.stances.add(stVal);
           m.states.add(`${sp}/${ph.name}`);
           m.phaseRefs.push({
             statePath: sp,
@@ -449,7 +550,7 @@ export function buildMeshLbsModel(meshPathOrBuf) {
   for (let i = 0; i < H.boneNames.length; i++) {
     const n = H.boneNames[i];
     if (/tail/i.test(n) && !/_TR$/i.test(n)) tailBoneIndices.add(i);
-    else if (/wing|claw|fin|mane|hair|arm_0[23]|hand|neck_0[234]|head/i.test(n)) appBoneIndices.add(i);
+    else if (/wing|film|claw|fin|mane|hair|arm_0[23]|hand|neck_0[234]|head/i.test(n)) appBoneIndices.add(i);
   }
   if (tailBoneIndices.size === 0) {
     for (let i = 0; i < H.boneNames.length; i++) {
@@ -541,9 +642,202 @@ export function buildMeshLbsModel(meshPathOrBuf) {
     tailBoneNames,
     tailVerts,
     appVerts,
-    tailLocalMinY: Object.fromEntries([...tailLocalMinY.entries()].map(([k, v]) => [k, +v.toFixed(3)])),
-    tailMaxRad: Object.fromEntries([...tailMaxRad.entries()].map(([k, v]) => [k, +v.toFixed(3)])),
+    tailLocalMinY: Object.fromEntries([...tailLocalMinY.entries()]),
+    tailMaxRad: Object.fromEntries([...tailMaxRad.entries()]),
   };
+}
+
+/**
+ * Build a wing-chain / wing-membrane LBS edge-stretch model from a `.mesh.2109148288` buffer or file.
+ * Separates pure wing-membrane submesh edges (`isWingSub`) from wing-to-body seam edges (`!isWingSub`).
+ */
+export function buildWingEdgeModel(meshPathOrBuf) {
+  const buf = Buffer.isBuffer(meshPathOrBuf) ? meshPathOrBuf : fs.readFileSync(meshPathOrBuf);
+  const H = hostInfo(buf);
+  const u64 = (o) => Number(buf.readBigUInt64LE(o));
+  const BB = u64(48);
+  const boneCount = buf.readUInt32LE(BB);
+  const invBindOff = u64(BB + 40);
+  const invBind = Array.from({ length: boneCount }, (_, i) => {
+    const m = new Float32Array(16);
+    for (let k = 0; k < 16; k++) m[k] = buf.readFloatLE(invBindOff + 64 * i + 4 * k);
+    return m;
+  });
+  const wingBoneSet = new Set();
+  H.boneNames.forEach((n, i) => { if (/^[LR]_(Wing|Film)_/i.test(n)) wingBoneSet.add(i); });
+  const IB = u64(H.VB + 16);
+  const verts = [], edges = [], globalIsWing = [];
+  let minWX = Infinity, maxWX = -Infinity;
+  for (const g of H.groups) {
+    const pos = H.positions(g);
+    for (let i = 0; i < g.vertexCount; i++) {
+      const p = pos[i], sk = H.skinAt(g.vertexBase + i);
+      let ww = 0;
+      const infls = [];
+      for (const [ps, w] of sk) {
+        const bi = H.palette[ps];
+        if (bi === undefined) continue;
+        if (wingBoneSet.has(bi)) ww += w;
+        infls.push({ name: H.boneNames[bi], w, pLocal: mulPointMat4(p, invBind[bi]) });
+      }
+      const isW = ww >= 0.25;
+      if (isW) { if (p[0] < minWX) minWX = p[0]; if (p[0] > maxWX) maxWX = p[0]; }
+      globalIsWing.push(isW ? 1 : 0);
+      verts.push({ pos: p, infls });
+    }
+  }
+  const seenE = new Set();
+  for (const g of H.groups) {
+    const subCount = buf[g.addr + 1];
+    for (let k = 0; k < subCount; k++) {
+      const r = g.addr + 16 + 24 * k;
+      const matIdx = buf.readUInt32LE(r);
+      const isWingSub = /wing/i.test(H.materials[matIdx] || "");
+      const idxCount = buf.readUInt32LE(r + 4), idxStart = buf.readUInt32LE(r + 8), vtxBase = buf.readUInt32LE(r + 12);
+      for (let t = 0; t + 2 < idxCount; t += 3) {
+        const a = vtxBase + buf.readUInt16LE(IB + 2 * (idxStart + t));
+        const b = vtxBase + buf.readUInt16LE(IB + 2 * (idxStart + t + 1));
+        const c = vtxBase + buf.readUInt16LE(IB + 2 * (idxStart + t + 2));
+        for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+          if (u >= verts.length || v >= verts.length) continue;
+          if (!isWingSub && !globalIsWing[u] && !globalIsWing[v]) continue;
+          const lo = Math.min(u, v), hi = Math.max(u, v), key = lo * 65536 + hi;
+          if (seenE.has(key)) continue;
+          seenE.add(key);
+          const rest = Math.hypot(
+            verts[u].pos[0] - verts[v].pos[0],
+            verts[u].pos[1] - verts[v].pos[1],
+            verts[u].pos[2] - verts[v].pos[2],
+          );
+          if (rest > 0.02) edges.push([u, v, rest, isWingSub]);
+        }
+      }
+    }
+  }
+  const usedV = new Set();
+  for (const [u, v] of edges) { usedV.add(u); usedV.add(v); }
+  return {
+    H,
+    verts,
+    edges,
+    usedIdx: [...usedV],
+    wingspan: maxWX > minWX ? (maxWX - minWX) : 0,
+  };
+}
+
+/**
+ * Full-frame (`step=1` default) wing-membrane / wing-seam LBS edge-stretch & frozen auxiliary bone evaluator.
+ * Works on both decoded `.motlist` curves and synthetic pose sequences.
+ */
+export function evaluateWingLbsSequence({
+  frames,
+  getPoseAt,
+  wingModel,
+  auxBoneNames = [],
+  bindLocalQ = null,
+  step = 1,
+}) {
+  const safeStep = Math.max(1, Math.floor(step));
+  let maxWingSub = 1.0, maxSeam = 1.0, worstOver5 = 0;
+  let worstWingFrame = 0, worstSeamFrame = 0;
+  const skinned = new Map();
+  const lqSamples = new Map();
+  for (const bn of auxBoneNames) lqSamples.set(bn, []);
+
+  for (let f = 0; f < frames; f += safeStep) {
+    const pose = getPoseAt(f);
+    if (pose.LQ) {
+      for (const [bn, arr] of lqSamples) {
+        const q = pose.LQ.get(bn);
+        if (q) arr.push(q);
+      }
+    }
+    skinned.clear();
+    for (const vi of wingModel.usedIdx) {
+      const v = wingModel.verts[vi];
+      const pos = evalLbsVertexPos(v.infls, pose.WQ, pose.WP);
+      if (pos) skinned.set(vi, pos);
+    }
+    let over5 = 0;
+    for (const [u, v, rest, isWingSub] of wingModel.edges) {
+      const pu = skinned.get(u), pv = skinned.get(v);
+      if (!pu || !pv) continue;
+      const ratio = Math.hypot(pu[0] - pv[0], pu[1] - pv[1], pu[2] - pv[2]) / rest;
+      if (isWingSub) {
+        if (ratio > maxWingSub) { maxWingSub = ratio; worstWingFrame = f; }
+      } else {
+        if (ratio > maxSeam) { maxSeam = ratio; worstSeamFrame = f; }
+      }
+      if (ratio > 5.0) over5++;
+    }
+    if (over5 > worstOver5) worstOver5 = over5;
+  }
+
+  const frozenAux = [];
+  if (bindLocalQ) {
+    for (const [bn, arr] of lqSamples) {
+      const refQ = bindLocalQ.get(bn);
+      if (!refQ || arr.length === 0) continue;
+      const dev0 = qangDeg(arr[0], refQ);
+      let maxSpan = 0;
+      for (let i = 1; i < arr.length; i++) maxSpan = Math.max(maxSpan, qangDeg(arr[i], arr[0]));
+      if (dev0 > 15.0 && maxSpan < 0.05) {
+        frozenAux.push({ bone: bn, devDeg: dev0, motionSpanDeg: maxSpan });
+      }
+    }
+  }
+
+  return {
+    step: safeStep,
+    wingSubMax: maxWingSub,
+    seamMax: maxSeam,
+    wingMax: Math.max(maxWingSub, maxSeam),
+    over5: worstOver5,
+    worstWingFrame,
+    worstSeamFrame,
+    frozenAux,
+  };
+}
+
+export function evaluateSlotWingLbs(bankData, slotId, wingModel, { step = 1, yShift = 0 } = {}) {
+  const decoded = decodeMotSlotCurves(bankData, slotId);
+  if (!decoded) return null;
+  const { frames, rowByName } = decoded;
+  const { order, listByName, parentName } = bankData;
+  const auxBoneNames = bankData.listBones.filter((b) => /^[LR]_(Wing|Film)_/i.test(b.name)).map((b) => b.name);
+  const bindLocalQ = new Map(bankData.listBones.map((b) => [b.name, b.q]));
+
+  return evaluateWingLbsSequence({
+    frames,
+    wingModel,
+    auxBoneNames,
+    bindLocalQ,
+    step,
+    getPoseAt: (f) => {
+      const WQ = new Map();
+      const WP = new Map();
+      const LQ = new Map();
+      for (let oi = 0; oi < order.length; oi++) {
+        const n = order[oi];
+        const b = listByName.get(n);
+        let lq = b.q;
+        let lt = b.t;
+        const rw = rowByName.get(n);
+        if (rw) {
+          if (rw.c1) lq = qnorm(sampleCurve(rw.c1, f, true));
+          if (rw.c0) lt = sampleCurve(rw.c0, f, false);
+        }
+        LQ.set(n, lq);
+        const p = parentName.get(n);
+        const pq = p ? WQ.get(p) : [0, 0, 0, 1];
+        const pp = p ? WP.get(p) : [0, 0, 0];
+        WQ.set(n, qnorm(qmul(pq, lq)));
+        const rp = qrot(pq, lt);
+        WP.set(n, [rp[0] + pp[0], rp[1] + pp[1] + (p ? 0 : yShift), rp[2] + pp[2]]);
+      }
+      return { WQ, WP, LQ };
+    },
+  });
 }
 
 function pickFootBones(listByName) {
@@ -567,7 +861,9 @@ export function evaluatePoseSequence({ frames, order, getPoseAt, footBones = [],
   const footLName = footBones[0] ?? null;
   const footRName = footBones[1] ?? null;
   let rootStart = [0, 0, 0], rootEnd = [0, 0, 0];
+  let minRootY = Infinity, maxRootY = -Infinity;
   let cogStart = [0, 0, 0], cogEnd = [0, 0, 0];
+  let cogStartQ = [0, 0, 0, 1], cogEndQ = [0, 0, 0, 1];
   let minFootY = Infinity, startFootY = 0, endFootY = 0;
   let minCogY = Infinity, maxCogY = -Infinity;
 
@@ -583,23 +879,29 @@ export function evaluatePoseSequence({ frames, order, getPoseAt, footBones = [],
 
   const rootHistory = [];
   const cogHistory = [];
+  const footYHistory = [];
 
+  // Full step=1 frame evaluation so short transient floor/wing/CoG spikes are never skipped
   for (let f = 0; f < frames; f++) {
     const { WQ, WP } = getPoseAt(f);
     const rP = WP.get("Root") ?? [0, 0, 0];
     const cP = WP.get("Cog") ?? rP;
+    const cQ = WQ.get("Cog") ?? WQ.get("Root") ?? [0, 0, 0, 1];
     const fl = footLName ? WP.get(footLName) : null;
     const fr = footRName ? WP.get(footRName) : null;
 
     rootHistory.push(rP);
     cogHistory.push(cP);
 
-    if (f === 0) { rootStart = rP; cogStart = cP; }
-    if (f === frames - 1) { rootEnd = rP; cogEnd = cP; }
+    if (f === 0) { rootStart = rP; cogStart = cP; cogStartQ = cQ; }
+    if (f === frames - 1) { rootEnd = rP; cogEnd = cP; cogEndQ = cQ; }
+    if (rP[1] < minRootY) minRootY = rP[1];
+    if (rP[1] > maxRootY) maxRootY = rP[1];
     if (cP[1] < minCogY) minCogY = cP[1];
     if (cP[1] > maxCogY) maxCogY = cP[1];
 
     const fy = fl && fr ? Math.min(fl[1], fr[1]) : fl ? fl[1] : fr ? fr[1] : cP[1];
+    footYHistory.push(fy);
     if (f === 0) startFootY = fy;
     if (f === frames - 1) endFootY = fy;
     if (fy < minFootY) minFootY = fy;
@@ -674,35 +976,71 @@ export function evaluatePoseSequence({ frames, order, getPoseAt, footBones = [],
   const cogDZ = cogEnd[2] - cogStart[2];
   const cogDXZ = Math.hypot(cogDX, cogDZ);
 
+  const cogDeriv = computeCogYDerivatives(cogHistory.map((p) => p[1]));
+  const sortedFootY = [...footYHistory].sort((a, b) => a - b);
+  const midFy = sortedFootY.length >> 1;
+  const medFootY = sortedFootY.length === 0
+    ? 0
+    : (sortedFootY.length % 2 === 1 ? sortedFootY[midFy] : 0.5 * (sortedFootY[midFy - 1] + sortedFootY[midFy]));
+
+  // Return exact unrounded IEEE-754 floats so downstream threshold gates never suffer rounding blindspots
   return {
     frames,
     footBones,
-    rootDisp: { dX: +dX.toFixed(3), dY: +dY.toFixed(3), dZ: +dZ.toFixed(3), dXZ: +dXZ.toFixed(3) },
-    cogDisp: { dX: +cogDX.toFixed(3), dY: +cogDY.toFixed(3), dZ: +cogDZ.toFixed(3), dXZ: +cogDXZ.toFixed(3) },
-    cogY: { start: +cogStart[1].toFixed(3), end: +cogEnd[1].toFixed(3), min: +minCogY.toFixed(3), max: +maxCogY.toFixed(3) },
-    footY: { start: +startFootY.toFixed(3), end: +endFootY.toFixed(3), min: +minFootY.toFixed(3) },
-    end10: { dXZ: +end10dXZ.toFixed(3), dCogY: +end10dCogY.toFixed(3) },
+    rootDisp: { dX, dY, dZ, dXZ },
+    rootY: {
+      start: rootStart[1],
+      end: rootEnd[1],
+      min: minRootY < Infinity ? minRootY : rootStart[1],
+      max: maxRootY > -Infinity ? maxRootY : rootStart[1],
+    },
+    cogDisp: { dX: cogDX, dY: cogDY, dZ: cogDZ, dXZ: cogDXZ },
+    cogY: {
+      start: cogStart[1],
+      end: cogEnd[1],
+      min: minCogY,
+      max: maxCogY,
+      maxD1: cogDeriv.maxD1,
+      maxD1Frame: cogDeriv.maxD1Frame,
+      maxD2: cogDeriv.maxD2,
+      maxD2Frame: cogDeriv.maxD2Frame,
+      revSpike24: cogDeriv.revSpike24,
+      revSpike24Frame: cogDeriv.revSpike24Frame,
+    },
+    seamAnchor: {
+      startPos: cogStart,
+      endPos: cogEnd,
+      startQ: cogStartQ,
+      endQ: cogEndQ,
+    },
+    footY: {
+      start: startFootY,
+      end: endFootY,
+      min: minFootY,
+      median: medFootY,
+    },
+    end10: { dXZ: end10dXZ, dCogY: end10dCogY },
     skate: {
-      cumL: +cumSkateL.toFixed(3),
-      cumR: +cumSkateR.toFixed(3),
-      maxCum: +Math.max(cumSkateL, cumSkateR).toFixed(3),
-      maxStepL: +maxStepL.toFixed(3),
-      maxStepR: +maxStepR.toFixed(3),
-      maxStep: +Math.max(maxStepL, maxStepR).toFixed(3),
+      cumL: cumSkateL,
+      cumR: cumSkateR,
+      maxCum: Math.max(cumSkateL, cumSkateR),
+      maxStepL,
+      maxStepR,
+      maxStep: Math.max(maxStepL, maxStepR),
       maxStepFrame: maxStepL >= maxStepR ? maxStepFrameL : maxStepFrameR,
       contactL: contactFramesL,
       contactR: contactFramesR,
     },
     tail: {
-      minBoneY: minTailBoneY < Infinity ? +minTailBoneY.toFixed(3) : null,
+      minBoneY: minTailBoneY < Infinity ? minTailBoneY : null,
       minBoneFrame: minTailBoneFrame,
       minBoneName: minTailBoneName,
-      minLbsY: minTailLbsY < Infinity ? +minTailLbsY.toFixed(3) : null,
+      minLbsY: minTailLbsY < Infinity ? minTailLbsY : null,
       minLbsFrame: minTailLbsFrame,
       minLbsBone: minTailLbsBone,
     },
     appendage: {
-      minLbsY: minAppLbsY < Infinity ? +minAppLbsY.toFixed(3) : null,
+      minLbsY: minAppLbsY < Infinity ? minAppLbsY : null,
       minLbsFrame: minAppLbsFrame,
       minLbsBone: minAppLbsBone,
     },
@@ -939,14 +1277,24 @@ export function auditEntityKinematicsLbs(spec, ctx = {}) {
         }
       }
 
-      if (isGround && m.tail.minLbsY !== null && m.tail.minLbsY < -0.30) {
-        let severity = m.tail.minLbsY < -1.0 ? "Blocker" : "Major";
-        const hiddenByBoneCenter = m.tail.minBoneY !== null && m.tail.minBoneY >= 0 && m.tail.minLbsY < -0.30;
+      // Ground-stance motions (stance=0): flag tailLBS < -0.30m; aerial motions (stance=1): flag severe floor clipping tailLBS < -0.50m
+      const tailThresh = isGround ? -0.30 : -0.50;
+      if (m.tail.minLbsY !== null && m.tail.minLbsY < tailThresh) {
+        const severity = m.tail.minLbsY < (isGround ? -1.0 : -1.5) ? "Blocker" : "Major";
+        const hiddenByBoneCenter = m.tail.minBoneY !== null && m.tail.minBoneY >= 0 && m.tail.minLbsY < tailThresh;
         dim2TailLbs.push({
           slot: slotKey, bank, slotId, origin, role, stance: stanceSource, frames: m.frames,
           minTailBoneY: m.tail.minBoneY, minTailBoneName: m.tail.minBoneName,
           minTailLbsY: m.tail.minLbsY, minTailLbsFrame: m.tail.minLbsFrame,
           minTailLbsBone: m.tail.minLbsBone, hiddenByBoneCenter, severity,
+        });
+      } else if (!isGround && m.footY.min < -0.15) {
+        dim2TailLbs.push({
+          slot: slotKey, bank, slotId, origin, role, stance: stanceSource, frames: m.frames,
+          minTailBoneY: m.footY.min, minTailBoneName: "FootY(air)",
+          minTailLbsY: m.footY.min, minTailLbsFrame: -1,
+          minTailLbsBone: "FootY(air)", hiddenByBoneCenter: false,
+          severity: m.footY.min < -0.5 ? "Blocker" : "Major",
         });
       } else if (isGround && (!lbsModel || lbsModel.tailVerts.length === 0) && m.appendage.minLbsY !== null && m.appendage.minLbsY < -0.45) {
         dim2TailLbs.push({
@@ -972,35 +1320,35 @@ export function auditEntityKinematicsLbs(spec, ctx = {}) {
           const footFloorClip = m.footY.min < -0.5 && vanM.footY.min > -0.25;
 
           if (vanXZ > 2.0 && modXZ > 0.5 && dotXZ < 0 && diffXZ > 2.0) {
-            reasons.push(`DIR_REVERSAL(vanXZ=${vanXZ}m dZ=${vanDZ} -> modXZ=${modXZ}m dZ=${modDZ})`);
+            reasons.push(`DIR_REVERSAL(vanXZ=${fmt4(vanXZ)}m dZ=${fmt4(vanDZ)} -> modXZ=${fmt4(modXZ)}m dZ=${fmt4(modDZ)})`);
             severity = "Blocker";
           } else if (vanXZ > 4.0 && modXZ < 0.35 * vanXZ && (vanXZ - modXZ) > 3.0) {
-            reasons.push(`MOMENTUM_TRUNCATED(vanXZ=${vanXZ}m -> modXZ=${modXZ}m)`);
+            reasons.push(`MOMENTUM_TRUNCATED(vanXZ=${fmt4(vanXZ)}m -> modXZ=${fmt4(modXZ)}m)`);
             severity = vanXZ > 6.0 ? "Blocker" : "Major";
           } else if (vanXZ < 0.8 && modXZ > 3.0) {
-            reasons.push(`SPURIOUS_SLIDE(vanXZ=${vanXZ}m -> modXZ=${modXZ}m)`);
+            reasons.push(`SPURIOUS_SLIDE(vanXZ=${fmt4(vanXZ)}m -> modXZ=${fmt4(modXZ)}m)`);
             severity = "Major";
           }
           if (Math.abs(endCogDiff) > 1.0 || Math.abs(dyDiff) > 1.0) {
-            reasons.push(`END_HEIGHT_JUMP(vanEndCogY=${vanM.cogY.end}m -> modEndCogY=${m.cogY.end}m, dRootY: ${vanDY}->${modDY})`);
+            reasons.push(`END_HEIGHT_JUMP(vanEndCogY=${fmt4(vanM.cogY.end)}m -> modEndCogY=${fmt4(m.cogY.end)}m, dRootY: ${fmt4(vanDY)}->${fmt4(modDY)})`);
             if (Math.abs(endCogDiff) > 1.4 || Math.abs(dyDiff) > 1.4 || Math.abs(m.end10.dCogY) > 0.9) severity = "Blocker";
             else if (severity !== "Blocker") severity = "Major";
           }
           if (footFloorClip) {
-            reasons.push(`FLOOR_PENETRATION(minFootY=${m.footY.min}m endFootY=${m.footY.end}m, vanMinFootY=${vanM.footY.min}m)`);
+            reasons.push(`FLOOR_PENETRATION(minFootY=${fmt4(m.footY.min)}m endFootY=${fmt4(m.footY.end)}m, vanMinFootY=${fmt4(vanM.footY.min)}m)`);
             severity = "Blocker";
           }
           if (m.end10.dXZ > 2.0 && m.end10.dXZ > vanM.end10.dXZ + 1.5 && Math.abs(m.end10.dCogY) > 0.9) {
-            reasons.push(`END10_TELEPORT(end10dXZ=${m.end10.dXZ}m end10dCogY=${m.end10.dCogY}m vs van dXZ=${vanM.end10.dXZ}m dCogY=${vanM.end10.dCogY}m)`);
+            reasons.push(`END10_TELEPORT(end10dXZ=${fmt4(m.end10.dXZ)}m end10dCogY=${fmt4(m.end10.dCogY)}m vs van dXZ=${fmt4(vanM.end10.dXZ)}m dCogY=${fmt4(vanM.end10.dCogY)}m)`);
             severity = "Blocker";
           }
         } else if (bank === 100) {
           if (m.end10.dXZ > 2.2 && Math.abs(m.end10.dCogY) > 1.0) {
-            reasons.push(`END10_TELEPORT(end10dXZ=${m.end10.dXZ}m end10dCogY=${m.end10.dCogY}m endCogY=${m.cogY.end}m)`);
+            reasons.push(`END10_TELEPORT(end10dXZ=${fmt4(m.end10.dXZ)}m end10dCogY=${fmt4(m.end10.dCogY)}m endCogY=${fmt4(m.cogY.end)}m)`);
             severity = "Blocker";
           }
           if (m.footY.min < -0.9 && (Math.abs(m.end10.dCogY) > 0.8 || m.footY.end < -1.0)) {
-            reasons.push(`SEVERE_FOOT_PENETRATION(minFootY=${m.footY.min}m endFootY=${m.footY.end}m end10dCogY=${m.end10.dCogY}m)`);
+            reasons.push(`SEVERE_FOOT_PENETRATION(minFootY=${fmt4(m.footY.min)}m endFootY=${fmt4(m.footY.end)}m end10dCogY=${fmt4(m.end10.dCogY)}m)`);
             severity = "Blocker";
           }
         }
@@ -1137,6 +1485,105 @@ export function runSelfTest() {
   const chPatched = patchChain48Gravity(chBuf, { tailOnly: true, gy: 0, meshBoneNames: ["Tail_06", "L_Wing_01"] });
   check(chBefore.tailGravityRisks.length === 1 && chPatched.after.tailGravityRisks.length === 0, "POS/NEG-CHAIN48 Tail Gravity Patch", `risks ${chBefore.tailGravityRisks.length} -> ${chPatched.after.tailGravityRisks.length}`);
 
+  // 4. WorldCogY C1/C2/2-4f reversal spike + median(FootY) + unrounded IEEE-754 precision
+  const twitchRes = computeCogYDerivatives([3.0, 3.50, 3.997, 3.60, 3.251, 3.251]);
+  const smoothRes = computeCogYDerivatives([3.0, 3.15, 3.30, 3.45, 3.60, 3.75]);
+  check(
+    twitchRes.revSpike24 > 0.74 && twitchRes.maxD1 > 0.49 && twitchRes.maxD2 > 0.88 && smoothRes.revSpike24 === 0 && smoothRes.maxD2 < 1e-9,
+    "POS/NEG-COGY-DERIV 4f Twitch vs Smooth",
+    `twitch(d1=${fmt4(twitchRes.maxD1)} d2=${fmt4(twitchRes.maxD2)} rev24=${fmt4(twitchRes.revSpike24)})`,
+  );
+  const precisionPose = evaluatePoseSequence({
+    frames: 5,
+    order: ["Root", "Cog", "L_Foot_00", "R_Foot_00"],
+    footBones: ["L_Foot_00", "R_Foot_00"],
+    getPoseAt: (f) => {
+      const idQ = [0, 0, 0, 1];
+      const fy = [0.0123456, 0.0234567, 0.0345678, 0.85, 0.95][f];
+      return {
+        WQ: new Map([["Root", idQ], ["Cog", idQ], ["L_Foot_00", idQ], ["R_Foot_00", idQ]]),
+        WP: new Map([["Root", [0, f * 0.12345, 0]], ["Cog", [0, 2.5 + f * 0.12345, 0]], ["L_Foot_00", [0, fy, 0]], ["R_Foot_00", [0.4, fy + 0.1, 0]]]),
+      };
+    },
+  });
+  check(
+    Math.abs(precisionPose.footY.median - 0.0345678) < 1e-9 && Math.abs(precisionPose.rootY.max - 0.4938) < 1e-6 && Number.isFinite(precisionPose.cogY.maxD1),
+    "POS-MEDIAN-FOOTY-UNROUNDED Exact median(FootY) & rootY",
+    `medFootY=${precisionPose.footY.median} rootY=${precisionPose.rootY.min}..${precisionPose.rootY.max}`,
+  );
+
+  // 5. Full-frame (step=1) Wing-Membrane LBS stretch & frozen auxiliary wing bone detection
+  const synthWingModel = {
+    verts: [
+      { pos: [0, 2, 0], infls: [{ name: "L_Wing_00", w: 1, pLocal: [0, 0, 0] }] },
+      { pos: [1, 2, 0], infls: [{ name: "L_Film_04", w: 1, pLocal: [0, 0, 0] }] },
+      { pos: [0, 1, 0], infls: [{ name: "Tail_01", w: 1, pLocal: [0, 0, 0] }] },
+    ],
+    edges: [
+      [0, 1, 1.0, true],   // pure wing membrane edge (rest 1.0m)
+      [1, 2, 1.41421356, false], // wing-tail seam edge
+    ],
+    usedIdx: [0, 1, 2],
+    wingspan: 2.0,
+  };
+  const qRot45 = qnorm([0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)]);
+  const bindQ = new Map([["L_Wing_00", [0, 0, 0, 1]], ["L_Film_04", [0, 0, 0, 1]]]);
+  const wingBad = evaluateWingLbsSequence({
+    frames: 12,
+    wingModel: synthWingModel,
+    auxBoneNames: ["L_Wing_00", "L_Film_04"],
+    bindLocalQ: bindQ,
+    step: 1,
+    getPoseAt: (f) => {
+      // Transient 2-frame spike at f=7..8 stretches pure wing edge to 5.4x (would be missed by step=5!)
+      const filmX = (f === 7 || f === 8) ? 5.4 : 1.1;
+      return {
+        WQ: new Map([["L_Wing_00", [0, 0, 0, 1]], ["L_Film_04", qRot45], ["Tail_01", [0, 0, 0, 1]]]),
+        WP: new Map([["L_Wing_00", [0, 2, 0]], ["L_Film_04", [filmX, 2, 0]], ["Tail_01", [0, 1, 0]]]),
+        LQ: new Map([["L_Wing_00", [0, 0, 0, 1]], ["L_Film_04", qRot45]]), // L_Film_04 frozen at 45deg!
+      };
+    },
+  });
+  check(
+    wingBad.wingSubMax > 5.3 && wingBad.over5 >= 1 && wingBad.worstWingFrame === 7 && wingBad.frozenAux.some((x) => x.bone === "L_Film_04"),
+    "POS-WING-LBS Step=1 Transient Tear & Frozen Aux Bone",
+    `wingSubMax=${fmt4(wingBad.wingSubMax)}x@f${wingBad.worstWingFrame} over5=${wingBad.over5} frozen=${wingBad.frozenAux.map((x) => x.bone).join(",")}`,
+  );
+  const wingGood = evaluateWingLbsSequence({
+    frames: 12,
+    wingModel: synthWingModel,
+    auxBoneNames: ["L_Wing_00", "L_Film_04"],
+    bindLocalQ: bindQ,
+    step: 1,
+    getPoseAt: (f) => {
+      const a = (f / 11) * 0.2;
+      const q = qnorm([0, Math.sin(a), 0, Math.cos(a)]);
+      return {
+        WQ: new Map([["L_Wing_00", [0, 0, 0, 1]], ["L_Film_04", q], ["Tail_01", [0, 0, 0, 1]]]),
+        WP: new Map([["L_Wing_00", [0, 2, 0]], ["L_Film_04", [1.2, 2, 0]], ["Tail_01", [0, 1, 0]]]),
+        LQ: new Map([["L_Wing_00", [0, 0, 0, 1]], ["L_Film_04", q]]),
+      };
+    },
+  });
+  check(
+    wingGood.wingSubMax <= 1.3 && wingGood.over5 === 0 && wingGood.frozenAux.length === 0,
+    "NEG-WING-LBS Clean Wing Membrane & Animated Aux",
+    `wingSubMax=${fmt4(wingGood.wingSubMax)}x frozen=${wingGood.frozenAux.length}`,
+  );
+
+  // 6. Phase-to-phase WorldCogY & seamAng continuity (hard-cut <= 25deg / 5f-blend <= 45deg)
+  const q0 = [0, 0, 0, 1];
+  const q10 = qnorm([0, Math.sin((10 * Math.PI) / 360), 0, Math.cos((10 * Math.PI) / 360)]);
+  const q38 = qnorm([0, Math.sin((38 * Math.PI) / 360), 0, Math.cos((38 * Math.PI) / 360)]);
+  const seamClean = computeSeamContinuity({ endPos: [0, 3.0, 0], endQ: q0 }, { startPos: [0, 3.1, 0], startQ: q10 }, { interpFrames: 0 });
+  const seamHardFail = computeSeamContinuity({ endPos: [0, 3.0, 0], endQ: q0 }, { startPos: [0, 3.1, 0], startQ: q38 }, { interpFrames: 0 });
+  const seamBlendPass = computeSeamContinuity({ endPos: [0, 3.0, 0], endQ: q0 }, { startPos: [0, 3.1, 0], startQ: q38 }, { interpFrames: 5 });
+  check(
+    seamClean.ok && !seamHardFail.ok && seamBlendPass.ok && Math.abs(seamHardFail.seamAng - 38) < 1e-4,
+    "POS/NEG-SEAM-ANG Hard-Cut vs 5f-Blend Seam Gate",
+    `clean=${fmt4(seamClean.seamAng)}deg hardFail=${fmt4(seamHardFail.seamAng)}deg blendOk=${seamBlendPass.ok}`,
+  );
+
   console.log(`SELFTEST PASS: kinematics-lbs-audit.mjs (${checks.length}/${checks.length} synthetic controls)`);
   return true;
 }
@@ -1148,8 +1595,8 @@ function printEntitySummary(r) {
     `D1-Skate=${c.dim1}(B:${c.dim1Blockers}) D2-TailLBS=${c.dim2}(B:${c.dim2Blockers}) Chain=${c.dim2ChainRisks} D3-Drift=${c.dim3}(B:${c.dim3Blockers})`,
   );
   for (const cr of r.chainAudit.tailGravityRisks) console.log(`    [Chain ${cr.severity}] ${cr.detail}`);
-  for (const x of r.dim1FootSkate.slice(0, 6)) console.log(`    [D1 ${x.severity}] ${x.slot} cumL=${x.cumL}m cumR=${x.cumR}m maxStep=${x.maxStep}m/f`);
-  for (const x of r.dim2TailLbs.slice(0, 6)) console.log(`    [D2 ${x.severity}] ${x.slot} boneY=${x.minTailBoneY}m lbsY=${x.minTailLbsY}m@f${x.minTailLbsFrame}`);
+  for (const x of r.dim1FootSkate.slice(0, 6)) console.log(`    [D1 ${x.severity}] ${x.slot} cumL=${fmt4(x.cumL)}m cumR=${fmt4(x.cumR)}m maxStep=${fmt4(x.maxStep)}m/f`);
+  for (const x of r.dim2TailLbs.slice(0, 6)) console.log(`    [D2 ${x.severity}] ${x.slot} boneY=${fmt4(x.minTailBoneY)}m lbsY=${fmt4(x.minTailLbsY)}m@f${x.minTailLbsFrame}`);
   for (const x of r.dim3SemanticDrift.slice(0, 6)) console.log(`    [D3 ${x.severity}] ${x.slot} ${x.reasons.join("; ")}`);
 }
 

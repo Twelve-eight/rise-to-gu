@@ -17,7 +17,7 @@
 // statistics plus the RE-Engine NRRT naming; X/Y assignment within G/A is not separately proven].
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
-import { readTex, deswizzle } from "../../MHGU/tools/mhgu/tex2dds.mjs";
+import { readTex, deswizzle } from "../mtf-gu/tex2dds.mjs";
 
 // BC4 block (8 B) -> 16 values.
 function bc4(src, o, out) {

@@ -71,6 +71,8 @@ export const CREDITS_TEXT = [
   '      * MHGU SBC\\xff from-scratch construction (convex/concave edge flags, grco work buffer sizing)',
   '      * Climbable wall vertical projection, top ledge step-up extrusion, and walkable branch normals',
   '      * Rise MCOL v13020 BVHM geometry/attribute extraction and Rise rcol -> GU BDD/HDE/HTS/dttune mapping',
+  '  - kagenocookie / RE-Engine-Lib (MIT License) for open RE Engine container format documentation.',
+  '  - praydog / REFramework (MIT License) for the RE Engine Lua scripting runtime ecosystem.',
   '  - MHGURecomp community for documenting MHGU 1.4.0 runtime structures and Forge plugin ABI.',
 ].join('\n');
 

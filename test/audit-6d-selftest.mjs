@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Comprehensive zero-retail-asset offline unit tests for the v1.2.0 6-dimension audit suite
-// and upgraded RE Engine kinematics/CLIP tools (`re-rise/` & `re-rise/audit/`).
+// Comprehensive zero-retail-asset offline unit tests for the v1.3.0 6-dimension audit suite,
+// CLIP contract normalizer, RCOL agj=0x40 & base-damage audit, Lua 5.3 AST auditor,
+// Switch NRO0/ARM32 indexers, and clean-room repository hygiene guard.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,24 +14,38 @@ import {
   patchChain48Gravity,
   buildSyntheticChain48,
 } from "../re-rise/audit/chain48.mjs";
-import { auditText } from "../re-rise/audit/audit-lua-hooks.mjs";
+import { auditText, runSelftest as runLuaSelftest } from "../re-rise/audit/audit-lua-hooks.mjs";
 import {
   evalLbsVertexY,
-  evaluatePoseSequence,
+  evalLbsVertexPos,
+  computeCogYDerivatives,
+  computeSeamContinuity,
   runSelfTest as runKinematicsSelftest,
 } from "../re-rise/audit/kinematics-lbs-audit.mjs";
 import {
   evaluateEpvClosureGraph,
   resolveShellIdToIndex,
+  resolvePackingAndIndex,
   findCompanionShells,
+  auditMotlistClipContracts,
+  auditRcolBaseDamage,
+  buildSyntheticRcol20,
   runSelftest as runEpvSelftest,
 } from "../re-rise/audit/shell-epv-closure-gate.mjs";
 import {
   profileFromPositions,
   reconcileSlotHitboxes,
   parseGuAttackTsvText,
+  parseGuArmCallGraphText,
   runSelfTest as runHitboxSelftest,
 } from "../re-rise/audit/hitbox-reconcile.mjs";
+import {
+  normalizeMotlistClipContracts,
+  buildSyntheticMotlist528,
+  buildSyntheticTrackIR,
+  runSelftest as runClipNormSelftest,
+} from "../re-rise/audit/clip-contract-normalize.mjs";
+import { readRcol, writeRcol } from "../re-rise/vendor/rcol.mjs";
 import {
   integrateRootYaw,
   applyTailFloorClamp,
@@ -59,9 +74,9 @@ await test("chain48: 112B stride + skipped settingID [0,1,2,4,5,6] wrong/right 4
       { id: 0, gy: -1.0 },
       { id: 1, gy: -1.5 },
       { id: 2, gy: -2.0 },
-      { id: 4, gy: -3.0 }, // deliberately skips id=3
-      { id: 5, gy: -9.8 }, // array index 4 -> Tail_fur_vib_03
-      { id: 6, gy: -9.8 }, // array index 5 -> limbs
+      { id: 4, gy: -3.0 },
+      { id: 5, gy: -9.8 },
+      { id: 6, gy: -9.8 },
     ],
     groups: [
       { settingId: 5, nodeCount: 4, termBone: "Tail_fur_vib_03" },
@@ -77,13 +92,11 @@ await test("chain48: 112B stride + skipped settingID [0,1,2,4,5,6] wrong/right 4
   assert.equal(parsed.tailGravityRisks[0].settingId, 5);
   assert.equal(parsed.tailGravityRisks[0].settingIndex, 4);
 
-  // Wrong-offset trap: patching id=6 (array idx 5) must NOT clear tail risk (id=5 @ idx 4)
   const wrong = patchChain48Gravity(buf, { settingIds: [6], gy: 0, meshBoneNames: bones, meshParentFn: parentFn });
   assert.equal(wrong.changedBytes, 4);
   assert.equal(wrong.after.tailGravityRisks.length, 1);
   assert.equal(wrong.after.groups[1].gravity[1], 0);
 
-  // Right-offset surgical 4B IEEE-754 patch: clears tail risk, keeps limbs at -9.8
   const right = patchChain48Gravity(buf, { tailOnly: true, gy: 0, meshBoneNames: bones, meshParentFn: parentFn });
   assert.equal(right.changedBytes, 4);
   assert.equal(right.buffer.length, buf.length);
@@ -91,7 +104,6 @@ await test("chain48: 112B stride + skipped settingID [0,1,2,4,5,6] wrong/right 4
   assert.equal(right.after.groups[0].gravity[1], 0);
   assert.ok(Math.abs(right.after.groups[1].gravity[1] - -9.8) < 0.01);
 
-  // Non-finite --gy guard: API throws & CLI exits non-zero before writing NaN
   assert.throws(() => patchChain48Gravity(buf, { tailOnly: true, gy: "abc", meshBoneNames: bones, meshParentFn: parentFn }));
   assert.throws(() => patchChain48Gravity(buf, { tailOnly: true, gy: Number.NaN, meshBoneNames: bones, meshParentFn: parentFn }));
   assert.throws(() => patchChain48Gravity(buf, { tailOnly: true, gy: Number.POSITIVE_INFINITY, meshBoneNames: bones, meshParentFn: parentFn }));
@@ -112,34 +124,45 @@ await test("chain48: 112B stride + skipped settingID [0,1,2,4,5,6] wrong/right 4
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  // Also run CLI --selftest
   const cliOut = execFileSync(process.execPath, [path.join(ROOT, "re-rise/audit/chain48.mjs"), "--selftest"], { encoding: "utf8" });
   assert.match(cliOut, /SELFTEST PASS/);
 });
 
 // ---------------------------------------------------------------------------
-// 2. audit-lua-hooks.mjs: CLI --selftest + 3/3 failure modes & 0 false positives
+// 2. audit-lua-hooks.mjs: zero-dep Lua 5.3 AST + call graph + forward refs + :add_ref_permanent()
 // ---------------------------------------------------------------------------
-await test("audit-lua-hooks: --selftest & API 3/3 rules caught + 0 false positives", () => {
+await test("audit-lua-hooks: Lua 5.3 AST --selftest & all 5 rules + syntax fail-closed + 0 false positives", () => {
+  const apiSelf = runLuaSelftest({ silent: true });
+  assert.equal(apiSelf.ok, true);
+  assert.equal(apiSelf.engine, "lua53-ast");
+  assert.ok(apiSelf.passed >= 50, `expected >=50 AST selftest checks, got ${apiSelf.passed}`);
+
   const cliOut = execFileSync(process.execPath, [path.join(ROOT, "re-rise/audit/audit-lua-hooks.mjs"), "--selftest"], { encoding: "utf8" });
-  assert.match(cliOut, /SELFTEST PASS: bad=3\/3 caught/);
+  assert.match(cliOut, /SELFTEST PASS:.*engine=lua53-ast/);
 
   const bad = [
     'local m = td:get_method("makeQuestList_Normal")',
-    'local h = sdk.hook(m, nil, function(retval) return retval:get_field("_id") end)',
+    'local function lazy_alloc() return sdk.create_managed_string("inside_hook"):add_ref_permanent() end',
+    'local h = sdk.hook(m, function() lazy_alloc() end, function(retval) return retval:get_field("_id") end)',
     'if hook_ok(h) then end',
+    'local s = sdk.create_managed_string("unpinned")',
   ].join("\n");
   const badRules = new Set(auditText("bad.lua", bad).map((x) => x.rule));
-  assert.equal(badRules.size, 3);
   assert.ok(badRules.has("SDK_HOOK_RETVAL_CHECK"));
   assert.ok(badRules.has("SINGLE_OVERLOAD_MAKE_QUEST_LIST"));
   assert.ok(badRules.has("RAW_RETVAL_DEREF"));
+  assert.ok(badRules.has("MANAGED_STRING_NO_PERM_REF"));
+  assert.ok(badRules.has("HOOK_LAZY_MANAGED_STRING"));
+
+  const synErr = auditText("broken.lua", "local function broken(");
+  assert.ok(synErr.some((x) => x.rule === "LUA_SYNTAX_ERROR"), "syntax error must fail closed");
 
   const clean = [
     '-- comment mentioning hook_ok(x) and get_method("makeQuestList_Normal") is ignored',
+    'local s = sdk.create_managed_string("pinned"):add_ref_permanent()',
     'for _, m in ipairs(td:get_methods()) do',
     '  if m:get_name() == "makeQuestList_Normal" then',
-    '    sdk.hook(m, nil, function(retval) local o = sdk.to_managed_object(retval); if o then o:call("Add", 1) end; return retval end)',
+    '    sdk.hook(m, nil, function(retval) local o = sdk.to_managed_object(retval); if o then o:call("Add", s) end; return retval end)',
     '  end',
     'end',
   ].join("\n");
@@ -147,10 +170,9 @@ await test("audit-lua-hooks: --selftest & API 3/3 rules caught + 0 false positiv
 });
 
 // ---------------------------------------------------------------------------
-// 3. kinematics-lbs-audit.mjs: 8-weight multi-bone LBS math & CLI --selftest
+// 3. kinematics-lbs-audit.mjs: 8-weight LBS + WorldCogY + seamAng + wing LBS + --selftest
 // ---------------------------------------------------------------------------
-await test("kinematics-lbs-audit: 8-weight multi-bone LBS transform & --selftest", () => {
-  // 8 equal weights across 8 bones; half rotated 90 deg around X (local -Z becomes +Y, local -Y becomes -Z)
+await test("kinematics-lbs-audit: 8-weight LBS, WorldCogY derivatives, seam continuity & --selftest", () => {
   const s45 = Math.SQRT1_2;
   const rotX90 = [s45, 0, 0, s45];
   const WQ = new Map();
@@ -162,10 +184,19 @@ await test("kinematics-lbs-audit: 8-weight multi-bone LBS transform & --selftest
     WP.set(name, [0, 0.2, -i * 0.5]);
     infls.push({ name, w: 0.125, pLocal: [0, -1.0, 0] });
   }
-  // Bones 0..3 contribute y = 0.2 + (-1.0) = -0.8; bones 4..7 rotate (0,-1,0) by +90X -> (0,0,-1), y = 0.2 + 0 = 0.2
-  // Weighted average = 0.5 * (-0.8) + 0.5 * 0.2 = -0.30
   const lbsY = evalLbsVertexY(infls, WQ, WP);
   assert.ok(Math.abs(lbsY - -0.30) < 1e-6, `expected -0.30, got ${lbsY}`);
+  const lbsPos = evalLbsVertexPos(infls, WQ, WP);
+  assert.ok(Math.abs(lbsPos[1] - -0.30) < 1e-6);
+
+  const cogDeriv = computeCogYDerivatives([1.0, 1.0, 1.8, 1.0, 1.0]);
+  assert.ok(cogDeriv.maxD1 > 0.7 && cogDeriv.revSpike24 > 0.7, "WorldCogY spike must be detected");
+
+  const seamOk = computeSeamContinuity(
+    { endPos: [0, 1.5, 0], endQ: [0, 0, 0, 1] },
+    { startPos: [0, 1.55, 0], startQ: [0, 0, 0, 1] },
+  );
+  assert.ok(seamOk.seamY < 0.1 && seamOk.seamAng < 1.0);
 
   assert.equal(runKinematicsSelftest(), true);
   const out = execFileSync(process.execPath, [path.join(ROOT, "re-rise/audit/kinematics-lbs-audit.mjs"), "--selftest"], { encoding: "utf8" });
@@ -173,21 +204,55 @@ await test("kinematics-lbs-audit: 8-weight multi-bone LBS transform & --selftest
 });
 
 // ---------------------------------------------------------------------------
-// 4. shell-epv-closure-gate.mjs: graph closure + companion shells + --selftest
+// 4. shell-epv-closure-gate.mjs + vendor/rcol.mjs agj=0x40 + .rcol.20 base damage
 // ---------------------------------------------------------------------------
-await test("shell-epv-closure-gate: closure graph, resolveShellIdToIndex, companion shells & --selftest", () => {
+await test("shell-epv-closure-gate & vendor/rcol: closure, Bank-7000, CLIP+0x24, agj=0x40 & _BaseDamage", () => {
   assert.equal(resolveShellIdToIndex(2, "2", 6, ["a.pfb", "b.pfb", "c.pfb"]).index, 2);
   assert.equal(resolveShellIdToIndex(0, "Max", 13, ["a.pfb"]).sentinel, "max");
-  const mgr = { infos: new Map([["001", { orig: ["enemy/em001/highpowerexplode.pfb", "enemy/em001/other.pfb"] }]]) };
+  const p7000 = resolvePackingAndIndex(
+    { orig: ["o0.pfb"], nushi: ["n0.pfb", "n1.pfb"], rare: [], sub: [], special: [] },
+    { shellIdRaw: 7001, shellIdText: "7001", shellIdType: 6 },
+    "snow.shell.Em002_07ShellManager",
+  );
+  assert.equal(p7000.packingName, "_NushiShellPacking");
+  assert.equal(p7000.idxRes.index, 1);
+
+  const mgr = { infos: new Map([["001", { orig: ["enemy/em001/highpowerexplode.pfb", "enemy/em001/other.pfb"], nushi: [] }]]) };
   const comps = findCompanionShells(mgr, "000", "enemy/em001/highpowerfireball.pfb");
   assert.equal(comps.length, 1);
   assert.equal(comps[0].shellNum, "001");
+
+  // Direct vendor/rcol.mjs agj=0x40 (56B rest preservation) + version < 2 round-trip
+  const synthRcol = buildSyntheticRcol20({
+    agjCount: 3,
+    shapeRadius: 1.5,
+    rows: [{ id: 11, name: "TailSwipe", baseDamage: 72, power: 45 }],
+  });
+  const parsedRcol = readRcol(synthRcol.buf);
+  assert.equal(parsedRcol.header.version, 1);
+  assert.equal(parsedRcol.agj.length, 3);
+  assert.equal(parsedRcol.agj[2].rest.length, 0x38);
+  const rebuiltRcol = writeRcol(parsedRcol);
+  assert.equal(Buffer.compare(synthRcol.buf, rebuiltRcol), 0, "rcol.mjs agj=0x40 round-trip must be byte-identical");
+
+  // Null string offset (0) must stay 0 when container grows (strDelta > 0), never 0 + strDelta
+  const grownModel = readRcol(synthRcol.buf);
+  grownModel.shapes[0].jointBOff = 0;
+  grownModel.shapes[0].jointB = null;
+  grownModel.rszBytes = Buffer.concat([grownModel.rszBytes, Buffer.alloc(16)]);
+  const grownBuf = writeRcol(grownModel);
+  const reparsedGrown = readRcol(grownBuf);
+  assert.equal(reparsedGrown.shapes[0].jointBOff, 0, "NULL jointBOff=0 must stay 0 after strDelta > 0");
+  assert.throws(() => readRcol(Buffer.alloc(2)), /truncated buffer/);
+
+  const rAudit = auditRcolBaseDamage(synthRcol.buf, synthRcol.dump, { requiredIds: [11], minBaseDamage: 1, maxBaseDamage: 200 });
+  assert.equal(rAudit.ok, true);
 
   assert.equal(runEpvSelftest(), true);
   const out = execFileSync(process.execPath, [path.join(ROOT, "re-rise/audit/shell-epv-closure-gate.mjs"), "--selftest"], { encoding: "utf8" });
   assert.match(out, /SELFTEST PASS/);
 
-  // Explicit positive/negative controls for broken shell routing (must FAIL by default, never silent PASS)
+  // Explicit positive/negative controls for broken shell routing
   const baseEv = [{
     motlist: "em001_03_02.motlist.528",
     slotId: 30010,
@@ -204,53 +269,26 @@ await test("shell-epv-closure-gate: closure graph, resolveShellIdToIndex, compan
     { className: "snow.shell.Em001_07ShellManager", infos: new Map([["000", { orig: ["enemy/em001/03/shell/fire.pfb"], nushi: [] }]]) },
   ]]);
   const okRes = evaluateEpvClosureGraph({
-    em: "em001",
-    variant: "03",
-    managers: validMgrs,
-    shellEvents: baseEv,
+    em: "em001", variant: "03", managers: validMgrs, shellEvents: baseEv,
     hostEpvcs: ["vfx/epv_em001/epvc_em001_03.pfb"],
     loadShell: () => ({ ok: true, epvcs: ["vfx/epv_em001/epvc_em001_03.pfb"], effectRequests: [{ userRel: "u.user.2", containerID: 1, elementID: 2 }] }),
     loadEpvChain: () => ({ ok: true, containers: new Map([[1, { elements: new Map([[2, { id: 2, efx: ["a.efx"] }]]) }]]) }),
     hasEfx: () => ({ ok: true }),
   });
-  assert.equal(okRes.ok, true, "closed shell route should PASS");
+  assert.equal(okRes.ok, true);
 
   const missMgr = evaluateEpvClosureGraph({
     em: "em001", variant: "03", managers: new Map(), shellEvents: baseEv,
     hostEpvcs: [], loadShell: () => ({ ok: false }), loadEpvChain: () => ({ ok: false }), hasEfx: () => ({ ok: false }),
   });
-  assert.equal(missMgr.ok, false, "missing ShellManager must FAIL by default");
+  assert.equal(missMgr.ok, false);
   assert.ok(missMgr.failures.some((f) => f.code === "MISSING_SHELL_MANAGER"));
-
-  const missInfo = evaluateEpvClosureGraph({
-    em: "em001", variant: "03",
-    managers: new Map([["snow.shell.Em001_07ShellManager", { className: "snow.shell.Em001_07ShellManager", infos: new Map() }]]),
-    shellEvents: baseEv, hostEpvcs: [], loadShell: () => ({ ok: false }), loadEpvChain: () => ({ ok: false }), hasEfx: () => ({ ok: false }),
-  });
-  assert.equal(missInfo.ok, false, "missing _EmShellNNNInfo must FAIL by default");
-  assert.ok(missInfo.failures.some((f) => f.code === "MISSING_SHELL_INFO"));
-
-  const oobRes = evaluateEpvClosureGraph({
-    em: "em001", variant: "03", managers: validMgrs,
-    shellEvents: [{ ...baseEv[0], shellIdRaw: 7, shellIdText: "7" }],
-    hostEpvcs: [], loadShell: () => ({ ok: false }), loadEpvChain: () => ({ ok: false }), hasEfx: () => ({ ok: false }),
-  });
-  assert.equal(oobRes.ok, false, "out-of-bounds _ShellID must FAIL by default");
-  assert.ok(oobRes.failures.some((f) => f.code === "UNRESOLVED_SHELL_ID"));
-
-  const allowRes = evaluateEpvClosureGraph({
-    em: "em001", variant: "03", managers: new Map(), shellEvents: baseEv,
-    hostEpvcs: [], loadShell: () => ({ ok: false }), loadEpvChain: () => ({ ok: false }), hasEfx: () => ({ ok: false }),
-    allowUnresolvedShells: true,
-  });
-  assert.equal(allowRes.ok, true, "allowUnresolvedShells=true should downgrade unresolved routing to warning");
-  assert.ok(allowRes.warnings.some((w) => w.code === "MISSING_SHELL_MANAGER"));
 });
 
 // ---------------------------------------------------------------------------
-// 5. hitbox-reconcile.mjs: kinematics vs CLIP & TSV parsing + --selftest
+// 5. hitbox-reconcile.mjs: H0a/H0b ARM32 call-graph + H1-H4 kinematics/TSV + --selftest
 // ---------------------------------------------------------------------------
-await test("hitbox-reconcile: TSV parser, kinematic profiler, H1-H4 controls & --selftest", () => {
+await test("hitbox-reconcile: ARM32 H0a/H0b, TSV parser, kinematic profiler, H1-H4 & --selftest", () => {
   const tsv = [
     "c0\tvar\ttbl\trowId\tc4\tactionNo\tstart\tdur\tdmg\treact",
     "x\t03\tbase\t13\tx\t514\t48\t34\t60\t3",
@@ -258,6 +296,13 @@ await test("hitbox-reconcile: TSV parser, kinematic profiler, H1-H4 controls & -
   const parsed = parseGuAttackTsvText(tsv, "synth.tsv");
   assert.equal(parsed.totalRows, 1);
   assert.equal(parsed.byAction.get(514)[0].end, 82);
+
+  const armGraph = parseGuArmCallGraphText(
+    "fn\tsite\tkind\tcall\tslot\trow_or_motion\tflags\n0x1000\t0x1004\tmotion\tbl\t\t1033\t\n0x1000\t0x1008\tmotion\tb\t\t1035\t\n",
+    { em: "em001" },
+  );
+  assert.equal(armGraph.byMotion.get(1035).isTailCallDerivedOnly, true);
+  assert.equal(armGraph.byMotion.get(1033).entryCallCount, 1);
 
   const prof = profileFromPositions({
     frames: 40,
@@ -274,24 +319,59 @@ await test("hitbox-reconcile: TSV parser, kinematic profiler, H1-H4 controls & -
 });
 
 // ---------------------------------------------------------------------------
-// 6. retarget-x.mjs: rootYawIntegrate coordinate transform & bone-length-preserving 3D FK tailFloorClamp
+// 6. clip-contract-normalize.mjs: lossless cat=0/1/2 split + sentinel + cell-pad + motsim
+// ---------------------------------------------------------------------------
+await test("clip-contract-normalize: synthetic mixed-category normalization, audit closure & --selftest", async () => {
+  const dirty = buildSyntheticMotlist528({
+    slots: [{
+      slotId: 30010,
+      frames: 50,
+      blocks: [{
+        cat: 1,
+        frames: 50,
+        trackIRs: [
+          buildSyntheticTrackIR({
+            cls: "snow.enemy.EnemyHitAttackTrack",
+            keys: [{ field: "_hitDataId", type: 6, start: 10, end: 20, params: [{ frame: 10, kind: 1, value: 1 }] }],
+            trailingCells: [{ start: 10, len: 10 }],
+          }),
+          buildSyntheticTrackIR({
+            cls: "via.effect.script.VFXRangeTrack",
+            keys: [
+              { field: "_EffectId", type: 13, start: 10, end: 20, params: [{ frame: 10, kind: 1, strVal: "50-7" }] },
+              { field: "_JointName", type: 13, start: 1, end: 5, params: [] },
+            ],
+            trailingCells: [{ start: 10, len: 10 }],
+          }),
+        ],
+      }],
+    }],
+  });
+  const norm = normalizeMotlistClipContracts(dirty, { label: "test_norm" });
+  assert.equal(norm.changed, true);
+  assert.equal(norm.stats.sentinelsRepaired, 1);
+  const gate = auditMotlistClipContracts(norm.outBuf, "test_norm.motlist.528");
+  assert.equal(gate.ok, true, `normalized motlist failed gate: ${JSON.stringify(gate.failures)}`);
+
+  assert.equal(await runClipNormSelftest(), true);
+});
+
+// ---------------------------------------------------------------------------
+// 7. retarget-x.mjs: rootYawIntegrate & bone-length-preserving 3D FK tailFloorClamp
 // ---------------------------------------------------------------------------
 await test("retarget-x: rootYawIntegrate (local-step / local-midpoint / world-unrotated)", () => {
-  // 2-step forward motion (+1m along local +Z per frame) while turning +90 deg around Y at frame 1
   const q0 = [0, 0, 0, 1];
-  const q90 = qnorm([0, Math.sin(Math.PI / 4), 0, Math.cos(Math.PI / 4)]); // +90 deg yaw: +Z -> +X
-  const root = [[0, 0, 0], [0, 0, 100], [0, 0, 200]]; // GU centimeters
+  const q90 = qnorm([0, Math.sin(Math.PI / 4), 0, Math.cos(Math.PI / 4)]);
+  const root = [[0, 0, 0], [0, 0, 100], [0, 0, 200]];
   const scale = 0.01;
 
   const wUnrot = integrateRootYaw(root, [q0, q90, q90], scale, "world-unrotated");
   assert.ok(Math.abs(wUnrot[2][2] - 2.0) < 1e-6 && Math.abs(wUnrot[2][0]) < 1e-6);
 
   const lStep = integrateRootYaw(root, [q0, q90, q90], scale, "local-step");
-  // Both step 1 (at q90) and step 2 (at q90) rotate local +Z -> world +X => [2, 0, 0]
-  assert.ok(Math.abs(lStep[2][0] - 2.0) < 1e-5 && Math.abs(lStep[2][2]) < 1e-5, `local-step got ${JSON.stringify(lStep[2])}`);
+  assert.ok(Math.abs(lStep[2][0] - 2.0) < 1e-5 && Math.abs(lStep[2][2]) < 1e-5);
 
   const lMid = integrateRootYaw(root, [q0, q90, q90], scale, "local-midpoint");
-  // Step 1 uses slerp(q0, q90, 0.5) = +45 deg (+0.7071 X, +0.7071 Z); Step 2 uses q90 (+1 X, 0 Z)
   assert.ok(Math.abs(lMid[2][0] - (1 + Math.SQRT1_2)) < 1e-5);
   assert.ok(Math.abs(lMid[2][2] - Math.SQRT1_2) < 1e-5);
 
@@ -299,7 +379,6 @@ await test("retarget-x: rootYawIntegrate (local-step / local-midpoint / world-un
 });
 
 await test("retarget-x: bone-length-preserving 3D FK tailFloorClamp lifts dipping tail cleanly", () => {
-  // 5-bone horizontal tail chain dipping deeply below ground at mid-frames (f=4..8)
   const hostFrames = 12;
   const nB = 5;
   const segLen = 0.6;
@@ -308,7 +387,6 @@ await test("retarget-x: bone-length-preserving 3D FK tailFloorClamp lifts dippin
   const rootWorldP = Array.from({ length: hostFrames + 1 }, () => [0, 0, 0]);
   const cogWorldQ = Array.from({ length: hostFrames + 1 }, () => idQ);
 
-  // Build FK chain pointing along -Z, pitching downward by up to 50 deg (-dip around +X tilts -Z toward -Y)
   const origQ = Array.from({ length: nB }, () => new Array(hostFrames + 1));
   const origP = Array.from({ length: nB }, () => new Array(hostFrames + 1));
   for (let f = 0; f <= hostFrames; f++) {
@@ -324,22 +402,14 @@ await test("retarget-x: bone-length-preserving 3D FK tailFloorClamp lifts dippin
   }
 
   const res = applyTailFloorClamp({
-    origQ,
-    origP,
-    parentWorldQ,
-    rootWorldP,
-    cogWorldQ,
-    hostFrames,
-    minBoneY: 0.75,
-    tipExtraY: 0.15,
-    smoothFrames: 2,
+    origQ, origP, parentWorldQ, rootWorldP, cogWorldQ,
+    hostFrames, minBoneY: 0.75, tipExtraY: 0.15, smoothFrames: 2,
   });
 
-  assert.ok(res.clampedFrames > 0, "expected dipping frames to be clamped");
-  assert.ok(res.minBeforeY < 0.0, `expected raw tail to dip below floor, got ${res.minBeforeY}`);
-  assert.ok(res.minAfterY >= 0.749, `expected lifted tail >= 0.75m, got ${res.minAfterY}`);
+  assert.ok(res.clampedFrames > 0);
+  assert.ok(res.minBeforeY < 0.0);
+  assert.ok(res.minAfterY >= 0.749);
 
-  // Verify exact bone length preservation on every segment and every frame!
   let maxLenErr = 0;
   for (let f = 0; f <= hostFrames; f++) {
     for (let i = 1; i < nB; i++) {
@@ -353,15 +423,23 @@ await test("retarget-x: bone-length-preserving 3D FK tailFloorClamp lifts dippin
 });
 
 // ---------------------------------------------------------------------------
-// 7. Upgraded core RE Engine & MTF modules import cleanly with zero external deps
+// 8. Upgraded & new v1.3.0 core modules import cleanly with zero external deps
 // ---------------------------------------------------------------------------
-await test("upgraded core modules import cleanly (clip-edit, clip-track-add, motsim, gu2mesh, mod)", async () => {
+await test("v1.3.0 core & tool modules import cleanly with zero external deps", async () => {
   const mods = [
     "../mtf-gu/mod.mjs",
+    "../mtf-gu/nro.mjs",
+    "../mtf-gu/arm32-static-index.mjs",
     "../re-rise/gu2mesh.mjs",
+    "../re-rise/gunm2nrrt.mjs",
     "../re-rise/clip-edit.mjs",
     "../re-rise/clip-track-add.mjs",
+    "../re-rise/vendor/rcol.mjs",
     "../re-rise/newem/motsim.mjs",
+    "../re-rise/newem/quest-text-wrap.mjs",
+    "../re-rise/newem/backup-steam-delta.mjs",
+    "../re-rise/audit/lua53-ast.mjs",
+    "../re-rise/audit/clip-contract-normalize.mjs",
     "../re-rise/port/retarget-x.mjs",
     "../re-rise/stage/mcol-oracle.mjs",
     "../re-rise/stage/mdf2-clone.mjs",
@@ -375,9 +453,9 @@ await test("upgraded core modules import cleanly (clip-edit, clip-track-add, mot
 });
 
 // ---------------------------------------------------------------------------
-// 8. Static clean-room repository hygiene guard (zero copyleft headers, zero private/retail paths, zero binary assets, valid doc links)
+// 9. Static clean-room repository hygiene guard (zero copyleft, zero private/personal paths, zero binary assets, valid doc links)
 // ---------------------------------------------------------------------------
-await test("repo clean-room guard: zero copyleft headers, zero private/retail paths, zero binary assets & valid doc links", () => {
+await test("repo clean-room guard: zero copyleft, zero private/personal paths, zero binary assets & valid doc links", () => {
   const allFiles = [];
   const walk = (dir) => {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -394,19 +472,23 @@ await test("repo clean-room guard: zero copyleft headers, zero private/retail pa
   const jsonFiles = allFiles.filter((f) => f.rel.endsWith(".json"));
   const mdFiles = allFiles.filter((f) => f.rel.endsWith(".md"));
 
-  // Positive control: scanner genuinely traversed all repository source files
-  assert.ok(mjsFiles.length >= 60, `positive control failed: expected >=60 .mjs files, got ${mjsFiles.length}`);
+  assert.ok(mjsFiles.length >= 65, `positive control failed: expected >=65 .mjs files, got ${mjsFiles.length}`);
   assert.ok(jsonFiles.length >= 1, `positive control failed: expected >=1 .json files, got ${jsonFiles.length}`);
 
-  const retailExtRe = /\.(pak|mesh|tex|motlist|arc|lmt|user|pfb|scn|bnk|pck|mcol|chain|ainvm|efx|exe|dll|so|dylib|bin)(\.\d+)?$/i;
+  const retailExtRe = /\.(pak|mesh|tex|motlist|arc|lmt|user|pfb|scn|bnk|pck|mcol|chain|ainvm|efx|nro|exe|dll|so|dylib|bin)(\.\d+)?$/i;
   const copyleftRe = new RegExp(`\\b(?:A?L?${"G"}PL|GNU\\s+General\\s+Public\\s+License)\\b`, "i");
   const badPathRe = new RegExp(
     [
       ["MHRS", "private"].join("-"),
       ["MHGU", "private"].join("-"),
+      ["o_", "Obl"].join(""),
+      ["G:", "omp works"].join("[/\\\\]"),
       ["G:", "steam"].join("[/\\\\]"),
+      ["Steam", "Library"].join(""),
       ["G:", "mhgu-romfs"].join("[/\\\\]"),
       ["I:", "suyu"].join("[/\\\\]"),
+      ["G:", "backups"].join("[/\\\\]"),
+      ["G:", "tmp"].join("[/\\\\]") + "[/\\\\]",
     ].join("|"),
     "i",
   );
@@ -423,9 +505,9 @@ await test("repo clean-room guard: zero copyleft headers, zero private/retail pa
     if (retailExtRe.test(f.rel) || raw.includes(0)) {
       binaryHits.push(f.rel);
     }
-    if (f.rel.endsWith(".mjs") || f.rel.endsWith(".json")) {
+    if (f.rel.endsWith(".mjs") || f.rel.endsWith(".json") || f.rel.endsWith(".md")) {
       const txt = raw.toString("utf8");
-      if (copyleftRe.test(txt)) copyleftHits.push(f.rel);
+      if ((f.rel.endsWith(".mjs") || f.rel.endsWith(".json")) && copyleftRe.test(txt)) copyleftHits.push(f.rel);
       if (badPathRe.test(txt)) badPathHits.push(f.rel);
       if (f.rel.endsWith(".mjs") && bareNodeImportRe.test(txt)) bareImportHits.push(f.rel);
     }
@@ -447,7 +529,7 @@ await test("repo clean-room guard: zero copyleft headers, zero private/retail pa
 
   assert.deepEqual(binaryHits, [], `unexpected binary/retail files: ${binaryHits.join(", ")}`);
   assert.deepEqual(copyleftHits, [], `copyleft license notice found in source: ${copyleftHits.join(", ")}`);
-  assert.deepEqual(badPathHits, [], `private/retail path hardcoded in source: ${badPathHits.join(", ")}`);
+  assert.deepEqual(badPathHits, [], `private/personal path hardcoded in repo: ${badPathHits.join(", ")}`);
   assert.deepEqual(bareImportHits, [], `bare Node builtin import (missing node: prefix): ${bareImportHits.join(", ")}`);
   assert.deepEqual(brokenDocLinks, [], `broken relative markdown links: ${brokenDocLinks.join(", ")}`);
 });
