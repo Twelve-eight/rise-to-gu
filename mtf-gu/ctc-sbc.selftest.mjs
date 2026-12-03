@@ -165,6 +165,7 @@ function makeSyntheticSbc({ zMax = 355.0, surfaceAttr = 0x10000 } = {}) {
 }
 
 let passed = 0;
+let skipped = 0;
 async function check(name, fn) {
   await fn();
   passed++;
@@ -308,66 +309,66 @@ try {
     assert.equal(rBad.status, 2);
   });
 
-  await check('Real RomFS roundtrip when available (>=10 real CTC + >=5 real SBC)', () => {
-    if (!fs.existsSync(ROMFS_ARC_DIR)) {
-      console.log('  note: RomFS arc dir absent; real-archive check skipped cleanly');
-      return;
-    }
-
-    const ctcArcs = [
-      'enemy/em085_00.arc',
-      'otomo/mod/018/h.arc',
-      'otomo/mod/019/h.arc',
-      'otomo/mod/020/h.arc',
-      'otomo/mod/021/h.arc',
-      'otomo/mod/022/h.arc',
-      'otomo/mod/029/h.arc',
-      'otomo/mod/036/h.arc',
-      'otomo/mod/037/h.arc',
-      'otomo/mod/042/b.arc',
-    ];
-    for (const rel of ctcArcs) {
-      const p = path.join(ROMFS_ARC_DIR, rel);
-      if (!fs.existsSync(p)) continue;
-      const abuf = fs.readFileSync(p);
-      const arc = readArc(abuf, p);
-      for (const e of arc.entries) {
-        if ((e.typeHash >>> 0) !== TYPE_CTC) continue;
-        const raw = inflateEntry(abuf, e, p);
-        const parsed = parseCtc(raw, `${rel}::${e.name}`);
-        const rt = serializeCtc(parsed);
-        assert.ok(rt.equals(raw), `${rel}::${e.name} CTC byte-exact roundtrip failed`);
-        summary.realCtcCount++;
+  if (!fs.existsSync(ROMFS_ARC_DIR)) {
+    skipped++;
+    console.log('SKIP [RomFS] Real RomFS roundtrip skipped (MHGU_ROMFS not set/absent)');
+  } else {
+    await check('Real RomFS roundtrip when available (>=10 real CTC + >=5 real SBC)', () => {
+      const ctcArcs = [
+        'enemy/em085_00.arc',
+        'otomo/mod/018/h.arc',
+        'otomo/mod/019/h.arc',
+        'otomo/mod/020/h.arc',
+        'otomo/mod/021/h.arc',
+        'otomo/mod/022/h.arc',
+        'otomo/mod/029/h.arc',
+        'otomo/mod/036/h.arc',
+        'otomo/mod/037/h.arc',
+        'otomo/mod/042/b.arc',
+      ];
+      for (const rel of ctcArcs) {
+        const p = path.join(ROMFS_ARC_DIR, rel);
+        if (!fs.existsSync(p)) continue;
+        const abuf = fs.readFileSync(p);
+        const arc = readArc(abuf, p);
+        for (const e of arc.entries) {
+          if ((e.typeHash >>> 0) !== TYPE_CTC) continue;
+          const raw = inflateEntry(abuf, e, p);
+          const parsed = parseCtc(raw, `${rel}::${e.name}`);
+          const rt = serializeCtc(parsed);
+          assert.ok(rt.equals(raw), `${rel}::${e.name} CTC byte-exact roundtrip failed`);
+          summary.realCtcCount++;
+        }
       }
-    }
 
-    const sbcArcs = [
-      'stage/m00d/a02.arc',
-      'stage/m05d/m05d.arc',
-      'stage/m11d/m11d.arc',
-      'stage/m19d/m19d.arc',
-      'stage/m20d/m20d.arc',
-      'enemy/em012_00.arc',
-      'enemy/em087_00.arc',
-    ];
-    for (const rel of sbcArcs) {
-      const p = path.join(ROMFS_ARC_DIR, rel);
-      if (!fs.existsSync(p)) continue;
-      const abuf = fs.readFileSync(p);
-      const arc = readArc(abuf, p);
-      for (const e of arc.entries) {
-        if ((e.typeHash >>> 0) !== TYPE_SBC) continue;
-        const raw = inflateEntry(abuf, e, p);
-        const parsed = parseSbc(raw, `${rel}::${e.name}`);
-        const rt = serializeSbc(parsed);
-        assert.ok(rt.equals(raw), `${rel}::${e.name} SBC byte-exact roundtrip failed`);
-        summary.realSbcCount++;
+      const sbcArcs = [
+        'stage/m00d/a02.arc',
+        'stage/m05d/m05d.arc',
+        'stage/m11d/m11d.arc',
+        'stage/m19d/m19d.arc',
+        'stage/m20d/m20d.arc',
+        'enemy/em012_00.arc',
+        'enemy/em087_00.arc',
+      ];
+      for (const rel of sbcArcs) {
+        const p = path.join(ROMFS_ARC_DIR, rel);
+        if (!fs.existsSync(p)) continue;
+        const abuf = fs.readFileSync(p);
+        const arc = readArc(abuf, p);
+        for (const e of arc.entries) {
+          if ((e.typeHash >>> 0) !== TYPE_SBC) continue;
+          const raw = inflateEntry(abuf, e, p);
+          const parsed = parseSbc(raw, `${rel}::${e.name}`);
+          const rt = serializeSbc(parsed);
+          assert.ok(rt.equals(raw), `${rel}::${e.name} SBC byte-exact roundtrip failed`);
+          summary.realSbcCount++;
+        }
       }
-    }
 
-    assert.ok(summary.realCtcCount >= 10, `expected >=10 real CTC files verified, got ${summary.realCtcCount}`);
-    assert.ok(summary.realSbcCount >= 5, `expected >=5 real SBC files verified, got ${summary.realSbcCount}`);
-  });
+      assert.ok(summary.realCtcCount >= 10, `expected >=10 real CTC files verified, got ${summary.realCtcCount}`);
+      assert.ok(summary.realSbcCount >= 5, `expected >=5 real SBC files verified, got ${summary.realSbcCount}`);
+    });
+  }
 
   await check('mod-diff.mjs --selftest passes 100%', async () => {
     const res = await modDiffSelfTest();
@@ -377,4 +378,4 @@ try {
   fs.rmSync(TMP_ROOT, { recursive: true, force: true });
 }
 
-console.log(`SELFTEST OK (${passed} checks passed, realCtc=${summary.realCtcCount}, realSbc=${summary.realSbcCount})`);
+console.log(`SELFTEST OK (${passed}/${passed + skipped} checks passed, ${skipped} skipped, realCtc=${summary.realCtcCount}, realSbc=${summary.realSbcCount})`);

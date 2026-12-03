@@ -2,6 +2,22 @@
 
 All notable clean-room changes to `rise-to-gu` are documented in this file.
 
+## [1.3.1] — 2026-12-03
+
+### Hardened / 安全加固与修复
+- **`re-rise/audit/lua53-ast.mjs`**:
+  - Enforced strict Lua 5.3 short-string escape validation: rejects unknown escapes (such as `"\q"`), decimal escapes `> 255`, and out-of-range `\u{...}` codepoints with `LUA_SYNTAX_ERROR` while preserving all valid Lua 5.3 escapes (`\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\\`, `\"`, `\'`, line-continuation `\<newline>`, `\z`, `\xHH`, `\u{H+}`, `\d{1,3}` `<= 255`).
+  - Documented parser scope in header: syntax-level Lua 5.3 parser only (no semantic control-flow validation for unresolved `goto` targets, duplicate labels, `break` outside loops, or `...` outside vararg functions).
+- **`re-rise/audit/audit-lua-hooks.mjs`**:
+  - Made CLI fail-closed with exit code `2` on empty target directories (`AUDIT FAILED: 0 Lua file(s) found in target path(s)`) and missing paths (`AUDIT ERROR: ...`, without uncaught stack traces).
+  - Added unified `MemberExpression` (`obj.prop` / `obj:prop`) + constant-string `IndexExpression` (`obj["prop"]`) member extraction and lexical-scope SDK alias tracking (`local sd = sdk`, `local h = sdk.hook` / `sdk["hook"]` / `sd.hook` / `sd["hook"]`, and `ALLOC_METHODS` aliases) respecting inner `local` and parameter shadowing across Rules 1–5.
+  - Expanded built-in `--selftest` from 59 to 76 checks (adding adversarial tests for invalid short-string escapes, aliased/bracket-indexed `sdk.hook` / `get_method` / `create_managed_*` bypasses, and lexical shadowing negative controls).
+- **`mtf-gu/ctc-sbc.selftest.mjs` & `mtf-gu/gui-mss.selftest.mjs`**:
+  - Tracked optional RomFS checks explicitly with `SKIP [RomFS]` when `MHGU_ROMFS` is unset/absent (`9/10 checks passed, 1 skipped`) rather than inflating passed counts.
+- **Tests, Packaging & Docs**:
+  - Updated `test/audit-6d-selftest.mjs` to assert all 76 Lua AST checks plus CLI exit code `2` on empty temp directories and missing paths.
+  - Bumped package version to `1.3.1`, updated `test/run-all.mjs`, `README.md` (updated AST selftest count, syntax-level AST scope note, explicit RomFS skip note, and LF release archive note), and `CHANGELOG.md`.
+
 ## [1.3.0] — 2026-12-03
 
 ### Added / 新增

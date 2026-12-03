@@ -93,6 +93,7 @@ function makeSyntheticGui({ width = 1280, height = 720, extraLabel = 'HudMain' }
 }
 
 let passed = 0;
+let skipped = 0;
 async function check(name, fn) {
   await fn();
   passed++;
@@ -226,56 +227,57 @@ try {
     assert.equal(rBad.status, 2);
   });
 
-  await check('Real RomFS roundtrip when available (player/quest/w00..w15.arc MSS + sample GUI)', () => {
-    if (!fs.existsSync(ROMFS_ARC_DIR)) {
-      console.log('  note: RomFS arc dir absent; real-archive check skipped cleanly');
-      return;
-    }
-    for (let i = 0; i <= 15; i++) {
-      const p = path.join(ROMFS_ARC_DIR, `player/quest/w${String(i).padStart(2, '0')}.arc`);
-      if (!fs.existsSync(p)) continue;
-      const abuf = fs.readFileSync(p);
-      const arc = readArc(abuf, p);
-      for (const e of arc.entries) {
-        if ((e.typeHash >>> 0) !== TYPE_MSS) continue;
-        const raw = inflateEntry(abuf, e, p);
-        const parsed = parseMss(raw, e.name);
-        const rt = serializeMss(parsed);
-        assert.ok(rt.equals(raw), `${p}::${e.name} MSS byte-exact roundtrip failed`);
-        summary.realMssCount++;
+  if (!fs.existsSync(ROMFS_ARC_DIR)) {
+    skipped++;
+    console.log('SKIP [RomFS] Real RomFS roundtrip skipped (MHGU_ROMFS not set/absent)');
+  } else {
+    await check('Real RomFS roundtrip when available (player/quest/w00..w15.arc MSS + sample GUI)', () => {
+      for (let i = 0; i <= 15; i++) {
+        const p = path.join(ROMFS_ARC_DIR, `player/quest/w${String(i).padStart(2, '0')}.arc`);
+        if (!fs.existsSync(p)) continue;
+        const abuf = fs.readFileSync(p);
+        const arc = readArc(abuf, p);
+        for (const e of arc.entries) {
+          if ((e.typeHash >>> 0) !== TYPE_MSS) continue;
+          const raw = inflateEntry(abuf, e, p);
+          const parsed = parseMss(raw, e.name);
+          const rt = serializeMss(parsed);
+          assert.ok(rt.equals(raw), `${p}::${e.name} MSS byte-exact roundtrip failed`);
+          summary.realMssCount++;
+        }
       }
-    }
-    for (const rel of ['enemy/em001_00.arc']) {
-      const p = path.join(ROMFS_ARC_DIR, rel);
-      if (!fs.existsSync(p)) continue;
-      const abuf = fs.readFileSync(p);
-      const arc = readArc(abuf, p);
-      for (const e of arc.entries) {
-        if ((e.typeHash >>> 0) !== TYPE_MSS) continue;
-        const raw = inflateEntry(abuf, e, p);
-        const parsed = parseMss(raw, e.name);
-        const rt = serializeMss(parsed);
-        assert.ok(rt.equals(raw), `${rel}::${e.name} MSS byte-exact roundtrip failed`);
-        summary.realMssCount++;
+      for (const rel of ['enemy/em001_00.arc']) {
+        const p = path.join(ROMFS_ARC_DIR, rel);
+        if (!fs.existsSync(p)) continue;
+        const abuf = fs.readFileSync(p);
+        const arc = readArc(abuf, p);
+        for (const e of arc.entries) {
+          if ((e.typeHash >>> 0) !== TYPE_MSS) continue;
+          const raw = inflateEntry(abuf, e, p);
+          const parsed = parseMss(raw, e.name);
+          const rt = serializeMss(parsed);
+          assert.ok(rt.equals(raw), `${rel}::${e.name} MSS byte-exact roundtrip failed`);
+          summary.realMssCount++;
+        }
       }
-    }
-    for (const rel of ['debug/dbgResident.arc', 'ev/000.arc']) {
-      const p = path.join(ROMFS_ARC_DIR, rel);
-      if (!fs.existsSync(p)) continue;
-      const abuf = fs.readFileSync(p);
-      const arc = readArc(abuf, p);
-      for (const e of arc.entries) {
-        if ((e.typeHash >>> 0) !== TYPE_GUI) continue;
-        const raw = inflateEntry(abuf, e, p);
-        const parsed = parseGui(raw, e.name);
-        const rt = serializeGui(parsed);
-        assert.ok(rt.equals(raw), `${rel}::${e.name} GUI byte-exact roundtrip failed`);
-        summary.realGuiCount++;
+      for (const rel of ['debug/dbgResident.arc', 'ev/000.arc']) {
+        const p = path.join(ROMFS_ARC_DIR, rel);
+        if (!fs.existsSync(p)) continue;
+        const abuf = fs.readFileSync(p);
+        const arc = readArc(abuf, p);
+        for (const e of arc.entries) {
+          if ((e.typeHash >>> 0) !== TYPE_GUI) continue;
+          const raw = inflateEntry(abuf, e, p);
+          const parsed = parseGui(raw, e.name);
+          const rt = serializeGui(parsed);
+          assert.ok(rt.equals(raw), `${rel}::${e.name} GUI byte-exact roundtrip failed`);
+          summary.realGuiCount++;
+        }
       }
-    }
-    assert.ok(summary.realMssCount >= 14, `expected >=14 real MSS files verified, got ${summary.realMssCount}`);
-    assert.ok(summary.realGuiCount >= 2, `expected >=2 real GUI files verified, got ${summary.realGuiCount}`);
-  });
+      assert.ok(summary.realMssCount >= 14, `expected >=14 real MSS files verified, got ${summary.realMssCount}`);
+      assert.ok(summary.realGuiCount >= 2, `expected >=2 real GUI files verified, got ${summary.realGuiCount}`);
+    });
+  }
 
   await check('mod-diff.mjs --selftest passes 100%', async () => {
     const res = await modDiffSelfTest();
@@ -285,4 +287,4 @@ try {
   fs.rmSync(TMP_ROOT, { recursive: true, force: true });
 }
 
-console.log(`SELFTEST OK (${passed} checks passed, realMss=${summary.realMssCount}, realGui=${summary.realGuiCount})`);
+console.log(`SELFTEST OK (${passed}/${passed + skipped} checks passed, ${skipped} skipped, realMss=${summary.realMssCount}, realGui=${summary.realGuiCount})`);

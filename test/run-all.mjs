@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unified offline zero-asset test runner for the bidirectional MHGU <-> MHRS toolkit (v1.3.0).
+// Unified offline zero-asset test runner for the bidirectional MHGU <-> MHRS toolkit (v1.3.1).
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

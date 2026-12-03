@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Comprehensive zero-retail-asset offline unit tests for the v1.3.0 6-dimension audit suite,
+// Comprehensive zero-retail-asset offline unit tests for the v1.3.1 6-dimension audit suite,
 // CLIP contract normalizer, RCOL agj=0x40 & base-damage audit, Lua 5.3 AST auditor,
 // Switch NRO0/ARM32 indexers, and clean-room repository hygiene guard.
 import assert from "node:assert/strict";
@@ -131,14 +131,31 @@ await test("chain48: 112B stride + skipped settingID [0,1,2,4,5,6] wrong/right 4
 // ---------------------------------------------------------------------------
 // 2. audit-lua-hooks.mjs: zero-dep Lua 5.3 AST + call graph + forward refs + :add_ref_permanent()
 // ---------------------------------------------------------------------------
-await test("audit-lua-hooks: Lua 5.3 AST --selftest & all 5 rules + syntax fail-closed + 0 false positives", () => {
+await test("audit-lua-hooks: Lua 5.3 AST --selftest & all 5 rules + syntax/CLI fail-closed + 0 false positives", () => {
   const apiSelf = runLuaSelftest({ silent: true });
   assert.equal(apiSelf.ok, true);
   assert.equal(apiSelf.engine, "lua53-ast");
-  assert.ok(apiSelf.passed >= 50, `expected >=50 AST selftest checks, got ${apiSelf.passed}`);
+  assert.equal(apiSelf.passed, 76, `expected 76 AST selftest checks, got ${apiSelf.passed}`);
 
-  const cliOut = execFileSync(process.execPath, [path.join(ROOT, "re-rise/audit/audit-lua-hooks.mjs"), "--selftest"], { encoding: "utf8" });
+  const auditCli = path.join(ROOT, "re-rise/audit/audit-lua-hooks.mjs");
+  const cliOut = execFileSync(process.execPath, [auditCli, "--selftest"], { encoding: "utf8" });
   assert.match(cliOut, /SELFTEST PASS:.*engine=lua53-ast/);
+
+  // Fail-closed CLI on empty directory and missing path (exit code 2)
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "audit-lua-empty-"));
+  try {
+    const emptyRes = spawnSync(process.execPath, [auditCli, emptyDir], { encoding: "utf8" });
+    assert.equal(emptyRes.status, 2, `empty dir must exit 2, got ${emptyRes.status}`);
+    assert.match(emptyRes.stderr, /AUDIT FAILED: 0 Lua file\(s\) found/);
+
+    const missingPath = path.join(emptyDir, "does-not-exist.lua");
+    const missRes = spawnSync(process.execPath, [auditCli, missingPath], { encoding: "utf8" });
+    assert.equal(missRes.status, 2, `missing path must exit 2, got ${missRes.status}`);
+    assert.match(missRes.stderr, /AUDIT ERROR: Path not found:/);
+    assert.doesNotMatch(missRes.stderr, /at collectLuaFiles/, "missing path must not leak uncaught stack trace");
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
 
   const bad = [
     'local m = td:get_method("makeQuestList_Normal")',

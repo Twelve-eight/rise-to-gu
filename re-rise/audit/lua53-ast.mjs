@@ -6,6 +6,10 @@
 // `IndexExpression`, `TableConstructorExpression`, `UnaryExpression`, `BinaryExpression`,
 // `LogicalExpression`, and literals) with 1-based `loc: { start: { line, column } }`.
 //
+// Scope: syntax-level Lua 5.3 parser only; it does not perform semantic control-flow
+// validation for unresolved `goto` targets, duplicate labels, `break` outside loops,
+// or `...` outside vararg functions.
+//
 // Pure MIT clean-room implementation; zero external dependencies.
 
 const KEYWORDS = new Set([
@@ -177,21 +181,26 @@ export function tokenizeLua(source) {
             if (endBrace < 0) throw syntaxError("unterminated \\u{...} escape", line, col());
             const hex = text.slice(i + 2, endBrace);
             if (!/^[0-9a-fA-F]+$/.test(hex)) throw syntaxError("invalid \\u{...} escape", line, col());
-            const cp = parseInt(hex, 16);
-            out += String.fromCodePoint(Math.min(cp, 0x10ffff));
+            const trimmedHex = hex.replace(/^0+/, "") || "0";
+            if (trimmedHex.length > 6) throw syntaxError("UTF-8 value too large in \\u{...} escape", line, col());
+            const cp = parseInt(trimmedHex, 16);
+            if (cp > 0x10ffff) throw syntaxError("UTF-8 value too large in \\u{...} escape", line, col());
+            out += String.fromCodePoint(cp);
             i = endBrace + 1;
             break;
           }
           default: {
             if (isDigit(esc)) {
+              const escCol = col();
               let num = esc;
               i += 1;
               if (i < len && isDigit(text[i])) { num += text[i]; i += 1; }
               if (i < len && isDigit(text[i])) { num += text[i]; i += 1; }
-              out += String.fromCharCode(parseInt(num, 10) & 0xff);
+              const val = parseInt(num, 10);
+              if (val > 255) throw syntaxError(`decimal escape '\\${num}' too large`, line, escCol);
+              out += String.fromCharCode(val);
             } else {
-              out += esc;
-              i += 1;
+              throw syntaxError(`invalid escape sequence '\\${esc}'`, line, col());
             }
             break;
           }

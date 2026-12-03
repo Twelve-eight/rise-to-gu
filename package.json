@@ -1,6 +1,6 @@
 {
   "name": "rise-to-gu",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Clean-room bidirectional Monster Hunter Generations Ultimate (MT Framework) <-> Monster Hunter Rise (RE Engine) format, conversion, 6-dimension offline audit, CLIP normalizer, Lua 5.3 AST auditor, and Switch NRO0/ARM32 static indexing toolkit",
   "license": "MIT",
   "type": "module",
